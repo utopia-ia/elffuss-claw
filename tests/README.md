@@ -79,13 +79,15 @@ total y límites por cliente, global y de concurrencia. También deja escrito
 que `/proxy` es un relé abierto: un cliente que no es un navegador se atiende.
 
 `test_feedback.py` (el mismo fichero en elffuss-code) prueba `POST
-/proxy/feedback` contra una carpeta temporal: se guarda el payload tal cual y
-nada de quién lo manda (ni IP ni User-Agent, tampoco en el log); cada rechazo
-con su código (otro origen, tipo, longitud, límites, JSON, esquema, red de
-seguridad); la rotación por día, la poda a los 90 días, los topes y el modo
-sonda, que no escribe. Los casos del esquema y de la red de seguridad son los
-de `fixtures/feedback-payloads.json` y `fixtures/leftover-cases.json`, los
-mismos del chat (elffuss-home): se copian byte a byte.
+/proxy/feedback` contra una carpeta temporal: se guarda el payload tal cual, en
+ASCII, y nada de quién lo manda (ni IP ni User-Agent, y el log no tiene ni una
+línea por envío); cada rechazo con su código (otro origen, tipo, longitud,
+límites, JSON, esquema, red de seguridad), y que la basura no gaste el cupo de
+todos; la rotación por día, la poda a los 90 días, los topes (manda el del día)
+y el modo sonda, que no escribe. Los casos del esquema y de la red de
+seguridad, y el texto de sus patrones, están en `fixtures/feedback-payloads.json`,
+`fixtures/leftover-cases.json` y `fixtures/leftover-patterns.json`: los mismos
+bytes en el chat (elffuss-home) y en elffuss-code, y la prueba fija su sha256.
 
 `test_install_proxy.py` corre `server/install-proxy.sh` contra un «servicio»
 local: un backend que pasa `server/proxy-probe.py` se queda; el relé abierto de
