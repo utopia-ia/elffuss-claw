@@ -61,6 +61,7 @@ no con nadie más, el puente v1 y «Borrar todo».
 
 ```bash
 python3 test_proxy.py            # el proxy
+python3 test_feedback.py         # POST /proxy/feedback, las valoraciones del chat de elffuss.com
 python3 test_install_proxy.py    # su instalación en el servidor, con sonda y vuelta atrás
 node web-proxy.mjs               # lo que el agente recibe del proxy (Playwright)
 ```
@@ -76,6 +77,15 @@ fijada tras resolver una vez, Host y SNI del nombre, todas las direcciones
 alternando IPv6 e IPv4 (con tope), cabeceras mínimas, aviso de recorte, plazo
 total y límites por cliente, global y de concurrencia. También deja escrito
 que `/proxy` es un relé abierto: un cliente que no es un navegador se atiende.
+
+`test_feedback.py` (el mismo fichero en elffuss-code) prueba `POST
+/proxy/feedback` contra una carpeta temporal: se guarda el payload tal cual y
+nada de quién lo manda (ni IP ni User-Agent, tampoco en el log); cada rechazo
+con su código (otro origen, tipo, longitud, límites, JSON, esquema, red de
+seguridad); la rotación por día, la poda a los 90 días, los topes y el modo
+sonda, que no escribe. Los casos del esquema y de la red de seguridad son los
+de `fixtures/feedback-payloads.json` y `fixtures/leftover-cases.json`, los
+mismos del chat (elffuss-home): se copian byte a byte.
 
 `test_install_proxy.py` corre `server/install-proxy.sh` contra un «servicio»
 local: un backend que pasa `server/proxy-probe.py` se queda; el relé abierto de
