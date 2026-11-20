@@ -2,13 +2,13 @@
 """Sonda del backend de /proxy: ¿lo que escucha en 127.0.0.1:<puerto> es el
 proxy endurecido, o el relé abierto de antes?
 
-    python3 proxy-probe.py [puerto]        (por defecto 8643)
+    python3 proxy-probe.py [--feedback] [puerto]        (por defecto 8643)
     → sale con 0 si pasa y con 1 si no
 
 install-proxy.sh la corre EN el servidor nada más reiniciar elffuss-proxy, y
 si no pasa vuelve al backend anterior o para el servicio. Sin dependencias,
-solo pide cosas que el proxy endurecido rechaza ANTES de conectar a nada, y
-nunca imprime direcciones.
+solo pide cosas que el proxy endurecido rechaza ANTES de conectar a nada, no
+escribe nada en el servidor y nunca imprime direcciones.
 
 1. /proxy?url=http://127.0.0.1:1/ → 403 con X-Proxy-Error: forbidden-port.
    El proxy abierto de antes intenta conectar, falla y contesta 502.
@@ -17,6 +17,15 @@ nunca imprime direcciones.
    esta misma máquina a los demás vhosts. Sin dirección pública propia (detrás
    de NAT) no hay nada que comprobar aquí: esa dirección va a mano en
    ELFFUSS_PROXY_DENY.
+
+Con --feedback (lo que se le pide al backend NUEVO), además:
+3. POST /proxy/feedback desde otro origen → 403 con X-Feedback-Error:
+   cross-site. Un backend sin esa ruta contesta 404 y no pasa.
+4. POST /proxy/feedback de sonda (X-Feedback-Probe: 1, desde loopback y sin
+   X-Forwarded-For) → 204 con X-Feedback-Probe: ok. El backend lo comprueba
+   todo como con un envío de verdad y mira que podría guardarlo, pero no
+   guarda nada; así sale también una carpeta en la que el servicio no puede
+   escribir.
 """
 import http.client
 import ipaddress
@@ -26,6 +35,10 @@ import time
 import urllib.parse
 
 ARRANQUE_S = 15   # lo que se espera a que el servicio recién reiniciado escuche
+# Un aviso válido y sin datos: con X-Feedback-Probe pasa todas las
+# comprobaciones de /proxy/feedback y no se guarda.
+FEEDBACK_SONDA = (b'{"v":1,"action":"report","rated":null,"app":"chat","build":"probe","model":null,"lang":"en",'
+                  b'"anonymizer":"0.0.0","cut":{"dropped":0,"shortened":0},"messages":[{"role":"user","text":"probe"}]}')
 
 
 def pedir(port, url):
@@ -48,6 +61,46 @@ def pedir(port, url):
             conn.close()
 
 
+def enviar(port, headers, body):
+    """POST /proxy/feedback al backend → (estado, X-Feedback-Error, X-Feedback-Probe)."""
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=40)
+    try:
+        conn.request('POST', '/proxy/feedback', body=body, headers=headers)
+        resp = conn.getresponse()
+        resp.read()
+        return resp.status, resp.getheader('X-Feedback-Error') or '', resp.getheader('X-Feedback-Probe') or ''
+    finally:
+        conn.close()
+
+
+def sonda_feedback(port):
+    """Las comprobaciones 3 y 4 del principio. → True si pasan."""
+    try:
+        status, code, _ = enviar(port, {'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site',
+                                        'Origin': 'https://probe.invalid'}, b'{}')
+    except (OSError, http.client.HTTPException) as e:
+        print('✗ sonda: /proxy/feedback no contesta (%s)' % type(e).__name__)
+        return False
+    if (status, code) != (403, 'cross-site'):
+        print('✗ sonda: /proxy/feedback desde otro origen da %d %s y tenía que dar 403 cross-site:'
+              ' el backend no tiene /proxy/feedback, o no mira quién llama' % (status, code or '(sin X-Feedback-Error)'))
+        return False
+    print('✓ sonda: /proxy/feedback rechaza otros orígenes (403 cross-site)')
+    try:
+        status, code, probe = enviar(port, {'Content-Type': 'application/json', 'X-Feedback-Probe': '1'},
+                                     FEEDBACK_SONDA)
+    except (OSError, http.client.HTTPException) as e:
+        print('✗ sonda: /proxy/feedback no contesta a la sonda (%s)' % type(e).__name__)
+        return False
+    if (status, probe) != (204, 'ok'):
+        print('✗ sonda: /proxy/feedback de sonda da %d %s y tenía que dar 204: el backend no puede guardar'
+              ' (500 storage: la carpeta de ELFFUSS_FEEDBACK) o no tiene el modo sonda'
+              % (status, code or '(sin X-Feedback-Error)'))
+        return False
+    print('✓ sonda: /proxy/feedback lo comprueba todo y podría guardar (204, sin escribir nada)')
+    return True
+
+
 def salidas_publicas():
     """La dirección de salida a internet de cada familia, si es pública. Un
     connect() UDP elige ruta y origen sin mandar ningún paquete."""
@@ -66,7 +119,11 @@ def salidas_publicas():
 
 
 def main(argv):
-    port = int(argv[1]) if len(argv) > 1 else 8643
+    args = list(argv[1:])
+    feedback = '--feedback' in args
+    if feedback:
+        args.remove('--feedback')
+    port = int(args[0]) if args else 8643
     try:
         status, code = pedir(port, 'http://127.0.0.1:1/')
     except OSError as e:
@@ -91,6 +148,8 @@ def main(argv):
     if not propias:
         print('· sonda: la máquina no sale a internet con una dirección pública propia; si tiene una por NAT,'
               ' va en ELFFUSS_PROXY_DENY')
+    if feedback and not sonda_feedback(port):
+        ok = False
     return 0 if ok else 1
 
 

@@ -3,9 +3,14 @@
 /proxy solo se queda puesto si pasa la sonda; si no, se vuelve al anterior, y
 si tampoco hay uno que pase, el servicio se para.
 
+El backend nuevo pasa además la sonda de /proxy/feedback (--feedback); para
+volver al anterior basta la de /proxy, porque el que hay hoy en el servidor no
+tiene /proxy/feedback (aquí, un envoltorio que lo quita).
+
 Sin red ni systemd: el «servicio» es un proceso local en un puerto libre, y
 ELFFUSS_PROXY_RESTART/STOP lo reinician y lo paran. Las peticiones de la sonda
-las rechaza el proxy endurecido antes de conectar a nada.
+las rechaza el proxy endurecido antes de conectar a nada, y la de
+/proxy/feedback no escribe nada.
 
     python3 tests/test_install_proxy.py
 """
@@ -39,6 +44,25 @@ OPEN_RELAY = textwrap.dedent('''\
         s.serve_forever()
 ''')
 
+# El backend de hoy en producción, en pequeño: el serve.py endurecido entero
+# pero sin /proxy/feedback, que da 404 como antes de existir.
+NO_FEEDBACK = textwrap.dedent('''\
+    import importlib.util, sys
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('serve_full', str(Path(__file__).resolve().parent / 'serve_full.py'))
+    serve = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(serve)
+    del serve.Handler.feedback
+    full_post = serve.Handler.do_POST
+    def do_POST(self):
+        if self.path == '/proxy/feedback':
+            return self.send_error(404)
+        return full_post(self)
+    serve.Handler.do_POST = do_POST
+    serve.main(sys.argv)
+''')
+
+# ELFFUSS_TEST_FEEDBACK: para la prueba de una carpeta en la que no se puede escribir.
 RESTART = textwrap.dedent('''\
     cd "$(dirname "$0")"
     if [ -f pid ]; then
@@ -47,6 +71,7 @@ RESTART = textwrap.dedent('''\
       rm -f pid
     fi
     PYTHONDONTWRITEBYTECODE=1 ELFFUSS_BIND=127.0.0.1 ELFFUSS_REPORTS="$PWD/reports.jsonl" \\
+      ELFFUSS_FEEDBACK="${{ELFFUSS_TEST_FEEDBACK:-$PWD/feedback.jsonl}}" \\
       nohup python3 serve.py {port} </dev/null >>service.log 2>&1 &
     echo $! > pid
 ''')
@@ -90,6 +115,11 @@ class InstallProxy(unittest.TestCase):
         else:
             (self.dir / name).write_text(OPEN_RELAY, encoding='utf-8')
 
+    def put_without_feedback(self, name):
+        """El backend de hoy en producción: endurecido, pero sin /proxy/feedback."""
+        shutil.copy(SERVE, self.dir / 'serve_full.py')
+        (self.dir / name).write_text(NO_FEEDBACK, encoding='utf-8')
+
     def install(self):
         return subprocess.run(['bash', str(INSTALL)], env=self.env, capture_output=True, text=True, timeout=120)
 
@@ -106,14 +136,32 @@ class InstallProxy(unittest.TestCase):
         finally:
             conn.close()
 
+    def feedback_answer(self):
+        """Lo que contesta el «servicio» a un POST de otro origen a /proxy/feedback, o None."""
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+        try:
+            conn.request('POST', '/proxy/feedback', body=b'{}',
+                         headers={'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site'})
+            resp = conn.getresponse()
+            resp.read()
+            return resp.status, resp.getheader('X-Feedback-Error')
+        except OSError:
+            return None
+        finally:
+            conn.close()
+
     def test_a_backend_that_passes_the_probe_is_installed(self):
         self.put('serve.py.new', hardened=True)
         run = self.install()
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('✓ sonda', run.stdout)
+        self.assertIn('✓ sonda: /proxy/feedback rechaza otros orígenes', run.stdout)
+        self.assertIn('✓ sonda: /proxy/feedback lo comprueba todo', run.stdout)
         self.assertEqual((self.dir / 'serve.py').read_bytes(), SERVE.read_bytes())
         self.assertFalse((self.dir / 'serve.py.new').exists())
         self.assertEqual(self.answer(), (403, 'forbidden-port'))
+        self.assertEqual(self.feedback_answer(), (403, 'cross-site'))
+        self.assertFalse((self.dir / 'feedback.jsonl').exists(), 'la sonda no escribe nada')
 
     def test_the_open_relay_is_rolled_back_to_the_previous_backend(self):
         self.put('serve.py', hardened=True)
@@ -156,6 +204,53 @@ class InstallProxy(unittest.TestCase):
         self.assertEqual((self.dir / 'serve.py').read_bytes(), SERVE.read_bytes())
         self.assertTrue((self.dir / 'serve.py.new').exists())
         self.assertIsNone(self.answer(), 'no se reinició nada')
+
+    def test_a_new_backend_without_feedback_is_rolled_back(self):
+        self.put('serve.py', hardened=True)
+        subprocess.run(['bash', str(self.dir / 'restart.sh')], check=True)   # el servicio, en marcha
+        self.put_without_feedback('serve.py.new')
+        run = self.install()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn('✗ sonda: /proxy/feedback desde otro origen da 404', run.stdout)
+        self.assertIn('vuelto al backend anterior', run.stderr)
+        self.assertEqual((self.dir / 'serve.py').read_bytes(), SERVE.read_bytes())
+        self.assertEqual(self.answer(), (403, 'forbidden-port'))
+        self.assertEqual(self.feedback_answer(), (403, 'cross-site'), 'sigue el que tiene /proxy/feedback')
+
+    def test_first_rollout_over_a_backend_without_feedback(self):
+        # Como hoy en producción: el anterior no tiene /proxy/feedback.
+        self.put_without_feedback('serve.py')
+        self.put('serve.py.new', hardened=True)
+        run = self.install()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual((self.dir / 'serve.py').read_bytes(), SERVE.read_bytes())
+        self.assertEqual((self.dir / 'serve.py.prev').read_text(encoding='utf-8'), NO_FEEDBACK)
+        self.assertEqual(self.feedback_answer(), (403, 'cross-site'))
+
+    def test_first_rollout_failure_falls_back_without_stopping_the_service(self):
+        # Si la vuelta atrás pidiera también /proxy/feedback, el anterior (sin
+        # esa ruta) no pasaría y se pararía el servicio entero, /proxy incluido.
+        self.put_without_feedback('serve.py')
+        self.put('serve.py.new', hardened=False)
+        run = self.install()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn('vuelto al backend anterior', run.stderr)
+        self.assertNotIn('PARADO', run.stderr)
+        self.assertEqual((self.dir / 'serve.py').read_text(encoding='utf-8'), NO_FEEDBACK)
+        self.assertEqual(self.answer(), (403, 'forbidden-port'), 'el servicio sigue en marcha')
+        self.assertEqual(self.feedback_answer(), (404, None))
+
+    def test_a_feedback_folder_the_service_cannot_write_fails_the_probe(self):
+        (self.dir / 'bloqueo').write_text('un fichero, no una carpeta', encoding='utf-8')
+        self.env['ELFFUSS_TEST_FEEDBACK'] = str(self.dir / 'bloqueo' / 'feedback.jsonl')
+        self.put_without_feedback('serve.py')
+        self.put('serve.py.new', hardened=True)
+        run = self.install()
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn('✗ sonda: /proxy/feedback de sonda da 500 storage', run.stdout)
+        self.assertIn('vuelto al backend anterior', run.stderr)
+        self.assertEqual((self.dir / 'serve.py').read_text(encoding='utf-8'), NO_FEEDBACK)
+        self.assertEqual(self.answer(), (403, 'forbidden-port'))
 
 
 if __name__ == '__main__':

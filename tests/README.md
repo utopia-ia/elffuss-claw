@@ -89,7 +89,12 @@ mismos del chat (elffuss-home): se copian byte a byte.
 
 `test_install_proxy.py` corre `server/install-proxy.sh` contra un «servicio»
 local: un backend que pasa `server/proxy-probe.py` se queda; el relé abierto de
-antes vuelve al anterior; y sin ninguno que pase, el servicio se para.
+antes vuelve al anterior; y sin ninguno que pase, el servicio se para. El
+backend nuevo tiene que pasar además la sonda de `/proxy/feedback`
+(`--feedback`), que no escribe nada; uno sin esa ruta, o que no puede guardar,
+vuelve al anterior. La vuelta atrás solo pide la sonda de `/proxy`: el primer
+despliegue sobre el backend de hoy (sin `/proxy/feedback`) que falle vuelve a
+él sin parar el servicio.
 
 `web-proxy.mjs` arranca su propio `serve.py` y corta toda la red: el motivo de
 `X-Proxy-Error`, el estado de la web (`X-Proxy-Upstream-Status`) y el recorte

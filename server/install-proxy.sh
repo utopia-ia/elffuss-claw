@@ -3,12 +3,13 @@
 # de /proxy que deploy.sh acaba de subir como serve.py.new, reinicia el
 # servicio elffuss-proxy y lo pasa por la sonda (proxy-probe.py).
 #
-#  · pasa la sonda            → listo, y el anterior queda en serve.py.prev;
-#  · no la pasa               → vuelve a serve.py.prev y lo comprueba igual;
-#  · tampoco hay uno que pase → PARA el servicio y aparta el fichero, para que
-#    ni un reinicio de la máquina lo levante. /proxy y /proxy/report quedan
-#    caídos hasta arreglarlo: eso es un aviso, y un proxy abierto detrás de una
-#    ruta de nginx es un SSRF.
+#  · pasa la sonda con --feedback → listo, y el anterior queda en serve.py.prev;
+#  · no la pasa                   → vuelve a serve.py.prev y lo comprueba con la
+#    sonda de /proxy, sin --feedback (ver sonda_nueva más abajo);
+#  · tampoco hay uno que pase     → PARA el servicio y aparta el fichero, para
+#    que ni un reinicio de la máquina lo levante. /proxy, /proxy/report y
+#    /proxy/feedback quedan caídos hasta arreglarlo: eso es un aviso, y un
+#    proxy abierto detrás de una ruta de nginx es un SSRF.
 #
 # El directorio (por defecto ~/elffuss-proxy) es donde apunta el ExecStart del
 # servicio, y no lo escribe ningún deploy.sh anterior a este: aquellos copian
@@ -29,6 +30,11 @@ cd "$DIR"
 
 reinicia() { bash -c "$RESTART" || echo "✗ el reinicio de elffuss-proxy falló" >&2; }
 sonda() { python3 proxy-probe.py "$PORT"; }
+# El backend NUEVO tiene que traer además /proxy/feedback, y poder guardar. Al
+# volver al anterior basta la sonda de /proxy: el que hay hoy en el servidor no
+# tiene esa ruta, y si la vuelta atrás también la pidiera, el primer despliegue
+# que fallase pararía el servicio entero, /proxy incluido.
+sonda_nueva() { python3 proxy-probe.py --feedback "$PORT"; }
 # Solo una pista (la sonda es la que decide): el fallo más probable la primera
 # vez es que el servicio siga arrancando el serve.py de ~/elffuss/.
 pista() {
@@ -41,7 +47,7 @@ pista() {
 if [ -f serve.py ]; then cp -p serve.py serve.py.prev; fi
 mv -f serve.py.new serve.py
 reinicia
-if sonda; then
+if sonda_nueva; then
   echo "✳ backend de /proxy instalado y comprobado"
   exit 0
 fi
@@ -58,7 +64,7 @@ fi
 mv -f serve.py serve.py.rechazado
 if bash -c "$STOP"; then
   echo "✗ elffuss-proxy PARADO y serve.py apartado (serve.py.rechazado): ningún backend disponible pasa la sonda." >&2
-  echo "  /proxy y /proxy/report quedan caídos hasta instalar uno que la pase." >&2
+  echo "  /proxy, /proxy/report y /proxy/feedback quedan caídos hasta instalar uno que la pase." >&2
 else
   echo "✗ ningún backend disponible pasa la sonda, serve.py está apartado (serve.py.rechazado) y NO se pudo" >&2
   echo "  parar elffuss-proxy: páralo a mano (sudo systemctl stop elffuss-proxy) y mira qué sigue escuchando." >&2
