@@ -96,7 +96,10 @@ backend nuevo tiene que pasar además la sonda de `/proxy/feedback`
 (`--feedback`), que no escribe nada; uno sin esa ruta, o que no puede guardar,
 vuelve al anterior. La vuelta atrás solo pide la sonda de `/proxy`: el primer
 despliegue sobre el backend de hoy (sin `/proxy/feedback`) que falle vuelve a
-él sin parar el servicio.
+él sin parar el servicio. Con `/proxy/feedback` en marcha, el instalador de
+cualquier rama de antes (`fixtures/install-proxy-before-feedback.sh`, byte a
+byte el de 4acd2aa) falla sin tocar nada, y volver a un backend sin esa ruta
+es a propósito: `--sin-feedback`, desde `serve.py.sin-feedback`.
 
 `web-proxy.mjs` arranca su propio `serve.py` y corta toda la red: el motivo de
 `X-Proxy-Error`, el estado de la web (`X-Proxy-Upstream-Status`) y el recorte

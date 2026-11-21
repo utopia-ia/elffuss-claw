@@ -85,7 +85,10 @@ ssh -i "$KEY" "$HOST" "sed -i 's|href=\"css/\([^\"]*\)\.css\"|href=\"css/\1.css?
 # serve.py.new y server/install-proxy.sh lo pone en su sitio, reinicia y pasa
 # la sonda (server/proxy-probe.py): si no pasa vuelve al anterior, y si
 # tampoco, para el servicio. No apuntes ELFFUSS_APPDIR (la variable de los
-# deploy.sh viejos) a este directorio.
+# deploy.sh viejos) a este directorio. Con /proxy/feedback en marcha, el
+# deploy.sh de una rama sin feat/feedback-endpoint publica su web pero su
+# backend NO (cerrojo en serve.py.prev: ver install-proxy.sh); Claw se
+# despliega desde una rama que lo contenga.
 PROXYDIR=${ELFFUSS_PROXYDIR:-elffuss-proxy}   # relativo al $HOME del servidor
 ssh -i "$KEY" "$HOST" "mkdir -p '$PROXYDIR'"
 rsync -az -e "ssh -i $KEY" server/proxy-probe.py server/install-proxy.sh "$HOST:$PROXYDIR/"
