@@ -83,8 +83,10 @@ que `/proxy` es un relé abierto: un cliente que no es un navegador se atiende.
 ASCII, y nada de quién lo manda (ni IP ni User-Agent, y el log no tiene ni una
 línea por envío); cada rechazo con su código (otro origen, tipo, longitud,
 límites, JSON, esquema, red de seguridad), y que la basura no gaste el cupo de
-todos; la rotación por día, la poda a los 90 días, los topes (manda el del día)
-y el modo sonda, que no escribe. Los casos del esquema y de la red de
+todos; la parte de un día de cada cliente (uno solo no lo llena, ni dos); la
+rotación por día, la poda a los 90 días, los topes (manda el del día), que un
+fichero guardado no lleve la hora de ningún envío (el hilo lo rehace pasadas las
+00:00 UTC) y el modo sonda, que no escribe. Los casos del esquema y de la red de
 seguridad, y el texto de sus patrones, están en `fixtures/feedback-payloads.json`,
 `fixtures/leftover-cases.json` y `fixtures/leftover-patterns.json`: los mismos
 bytes en el chat (elffuss-home) y en elffuss-code, y la prueba fija su sha256.
