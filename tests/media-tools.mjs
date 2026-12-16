@@ -15,7 +15,10 @@
 //   - Parar en la tarjeta aborta la tarea por su señal y el cerebro vuelve;
 //   - al recargar, las tarjetas se repintan con su medio leído de este navegador;
 //   - el «+»: un .txt y un .pdf se leen aquí y su texto llega al modelo (no a la burbuja); una foto tiene id y
-//     video.animate la usa; una nota de voz (micrófono de mentira) llega al modelo como mensaje del usuario.
+//     video.animate la usa; una nota de voz (micrófono de mentira) llega al modelo como mensaje del usuario;
+//   - el texto de una foto adjunta se lee antes de que conteste el modelo (media-ui.js beforeTurn, el OCR del SDK):
+//     la descarga del lector se pregunta una vez; el modelo lee el texto de una carta entero, entre su cabecera y su
+//     final, y con «léela» se le dice que lo escriba tal cual.
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, normalize, dirname, resolve } from 'node:path';
@@ -25,7 +28,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(HERE, '..', 'web');
 const STUB = join(HERE, 'fixtures', 'stub-media-sdk.js'), STUB_ASR = join(HERE, 'fixtures', 'stub-asr.js');
-const MEDIA_INDEX = /^\/vendor\/elffuss-ai\/sdk\/(text-to-image|audio|video|video-gen)\/index\.js$/;
+const MEDIA_INDEX = /^\/vendor\/elffuss-ai\/sdk\/(text-to-image|audio|video|video-gen|ocr)\/index\.js$/;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json' };
 const server = http.createServer((req, res) => {
@@ -75,13 +78,17 @@ const scripted = () => {
       const last = real[real.length - 1];
       if (last.role === 'user' && last.content.startsWith('[resultado')) return 'Hecho.';
       const all = history.map((m) => m.content).join('\n');
-      const u = last.content.replace(/^\[(?:document|documento) [\s\S]*?\[(?:end of document|fin del documento)\]\s*/g, '').replace(/^(\[(?:attached|adjunto|nota de voz|voice note)[^\]]*\](?:\s*\((?:sin mirar todavía|not looked at yet)[^)]*\))?\s*)+/, '');
+      // Sin lo que va delante: documentos, la línea de cada adjunto (con su nota) y el texto leído de una foto, entre
+      // «[img-…] Texto leído…:» y «[fin del texto de img-…]».
+      const u = last.content.replace(/^\[(?:document|documento) [\s\S]*?\[(?:end of document|fin del documento)\]\s*/g, '')
+        .replace(/^(?:\[(?:attached|adjunto|nota de voz|voice note)[^\]]*\](?:\s*\((?:sin mirar todavía|not looked at yet|para saber qué muestra|to know what it shows)[^)]*\))?\s*|\[(img-[a-z0-9]{4})\] (?:Texto leído|Text read)[^\n]*\n[\s\S]*?\n\[(?:fin del texto de|end of the text of) \1\]\s*)+/, '');
       if (/^\[img\]/.test(u)) return call('image.generate', { prompt: 'a red fox in the snow', aspect: '16:9' });
       if (/^\[speak\]/.test(u)) return call('audio.speak', { text: u.replace(/^\[speak\]\s*/, '') });
       if (/^\[gen\]/.test(u)) return call('video.generate', { prompt: u.replace(/^\[gen\]\s*/, ''), seconds: 2 });
       if (/^\[animate\]/.test(u)) { const ids = [...all.matchAll(/\bimg-[a-z0-9]{4}\b/g)].map((x) => x[0]); return call('video.animate', { image: ids.pop() || '', preset: 'orbit' }); }
       if (/^\[doc\]/.test(u)) { const m = [...all.matchAll(/\[(?:documento|document) doc-[^\n]*\n([\s\S]*?)\n\[(?:fin del documento|end of document)\]/g)].pop(); return 'DOC: ' + (m ? m[1].replace(/\s+/g, ' ').trim().slice(0, 60) : '(nada)'); }
       if (/hola desde la nota de voz/.test(u)) return 'VOZ: ' + u;
+      if (/\[leer\]/.test(last.content)) { const m = /\] Texto leído[^\n]*:\n([\s\S]*?)\n\[fin del texto de img-[a-z0-9]{4}\]/.exec(last.content); return 'TEXTO: ' + (m ? m[1].split('\n')[0] : '(nada)'); }
       return 'Vale.';
     },
   };
@@ -215,6 +222,26 @@ try {
   const ult = (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'image-to-video').pop();
   const hist = await p.evaluate(() => window.elffuss.agent.history.map((m) => m.content).join('\n'));
   ok('video.animate usa la foto adjunta por su id', ult?.input?.size === PNG.length && hist.includes(`"image":"${foto}"`), foto);
+  ok('el texto de la foto se lee antes de que conteste el modelo', (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'ocr').length === 1
+    && hist.includes(`[${foto}] Texto leído en la imagen, a resolución completa y en orden de lectura:\nBOSQUE NEVADO\n[fin del texto de ${foto}]`), hist.slice(-400));
+  ok('…y como no es una página de texto, se dice cómo saber qué muestra', hist.includes(`(para saber qué muestra, image.describe con image "${foto}")`), hist.slice(-400));
+
+  // 7b. Una carta: su texto entero, y con «léela», que lo escriba tal cual.
+  const CARTA = ['Queridos Reyes Magos:', 'Este año me he portado', 'muy bien en el cole.', 'Os pido estas cosas:', 'una bici roja', 'un puzle de dinosaurios',
+    'un tren de madera', 'una cometa azul', 'Muchas gracias,', 'os quiere mucho', 'Martín', 'diciembre 2026'];
+  await p.evaluate((lines) => { window.__mediaStub = { ocr: { width: 377, height: 2700, lines: lines.map((text, i) => ({ text, box: { xmin: 30, ymin: 14 + i * 48, xmax: 300, ymax: 40 + i * 48 } })) } }; }, CARTA);
+  const dCarta = dialogos;
+  await p.setInputFiles('#att-media', [{ name: 'carta.png', mimeType: 'image/png', buffer: PNG }]);
+  await until(() => p.locator('.att-chip .att-chip-state').innerText().then((s) => /^img-/.test(s)));
+  const carta = await p.locator('.att-chip .att-chip-state').innerText();
+  await decir('[leer] léela');
+  const hc = await p.evaluate(() => window.elffuss.agent.history.map((m) => m.content).join('\n'));
+  ok('el lector ya está: no se vuelve a preguntar', dialogos === dCarta, `${dCarta} → ${dialogos}`);
+  ok('el modelo lee el texto de la carta entero, entre su cabecera y su final', hc.includes(`[${carta}] Texto leído en la imagen, a resolución completa y en orden de lectura:\n${CARTA.join('\n')}\n[fin del texto de ${carta}]`), hc.slice(-500));
+  ok('…sin «sin mirar todavía» ni la nota de describir (es una página de texto)', !hc.includes(`sin mirar todavía: para leer lo que pone, image.markdown; para saber qué muestra, image.describe; con image "${carta}"`) && !hc.includes(`image.describe con image "${carta}"`), hc.slice(-500));
+  ok('…y se le dice que lo escriba entero, tal cual', hc.includes('El usuario pide el texto de la imagen: escríbelo entero'), hc.slice(-300));
+  ok('la respuesta sale del texto leído', /TEXTO: Queridos Reyes Magos:/.test(await p.locator('#log .msg.assistant').last().innerText()));
+  await p.evaluate(() => { window.__mediaStub = {}; });
 
   // 8. Nota de voz.
   ok('hay micrófono en la caja', await p.locator('#mic-btn').isVisible());

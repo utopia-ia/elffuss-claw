@@ -8,9 +8,10 @@
 //     micrófono para una nota de voz (mantener y soltar, o tocar dos veces), escrita aquí por Whisper.
 // Todo se lee y se hace en este dispositivo: nada se sube.
 import { t as tr, uiLang } from './i18n.js';
-import { mediaUrl, mediaKindOf, downloadName, formatBytes } from './tools/media-tools.js';
+import { mediaUrl, mediaKindOf, downloadName, formatBytes, getMedia } from './tools/media-tools.js';
+import { asksForText } from './tools/media-intent.js';
 import { attachFile, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote } from './tools/attach.js';
-import { AI_BASE, transcribe, CHAT } from './tools/media.js';
+import { AI_BASE, transcribe, CHAT, readText } from './tools/media.js';
 
 const $ = (id) => document.getElementById(id);
 const lang = () => (uiLang() === 'es' ? 'es' : 'en');
@@ -172,6 +173,36 @@ export function attachmentContext(recs) {
     meta: { ...(a.meta || {}), ...(a.kind === 'doc' ? { pages: a.pages, chars: a.chars, truncated: a.truncated, read: a.excerpt?.length || 0 } : {}) } }));
   const context = recs.map((a) => (a.kind === 'doc' ? docContext(a, lang()) : mediaContext(a, lang()))).join('\n\n');
   return { kept, context };
+}
+
+// Lo que se le dice al modelo cuando piden el texto de una imagen ya leída (las mismas palabras que el chat de
+// elffuss.com, tools.js READ): con «leela», el modelo resumía la carta de un niño en tablas (6-dic-2026).
+const READ_HINT = {
+  es: 'El usuario pide el texto de la imagen: escríbelo entero, tal como se ha leído, línea a línea y en su orden. No lo resumas ni lo reorganices, y no añadas nada; como mucho, una frase antes.',
+  en: 'The user asks for the text of the picture: write it out whole, as it was read, line by line and in its order. Do not summarise or rearrange it, and add nothing; one sentence before it at most.',
+};
+const hasReadText = (s) => /^\[img-[a-z2-9]{4}\] (?:Texto leído|Text read)/m.test(String(s || ''));
+
+/**
+ * Antes de que conteste el modelo (kernel.js en Claw, conversations.js en Code): el texto de las fotos adjuntas al
+ * mensaje se lee a resolución completa (tools/media.js readText: el OCR del SDK, en Markdown) y entra en su línea del
+ * contexto, para que el modelo lea lo que pone una carta o una captura y no «sin mirar todavía». Una foto que no se pudo
+ * leer se queda con su línea. Si piden ese texto («léela», «¿qué pone?»), se le dice que lo escriba entero, tal cual.
+ * Devuelve el contexto del mensaje.
+ */
+export async function beforeTurn(text, context, attach, { signal, history = [] } = {}) {
+  let out = String(context || '');
+  for (const a of attach || []) {
+    if (a.kind !== 'image') continue;
+    const before = mediaContext(a, lang());
+    try { await readText(a.id, { signal }); } catch (e) { if (e?.name === 'AbortError') throw e; continue; }
+    const rec = await getMedia(a.id).catch(() => null);
+    if (!rec?.read) continue;
+    const { blob, text: _text, ...head } = rec;
+    out = out.replace(before, mediaContext({ ...a, ...head }, lang()));
+  }
+  if (asksForText(text) && (hasReadText(out) || (history || []).some((m) => hasReadText(m?.content)))) out = (out ? out + '\n\n' : '') + READ_HINT[lang()];
+  return out;
 }
 
 // ---------- La caja: «+», fichas y micrófono ----------

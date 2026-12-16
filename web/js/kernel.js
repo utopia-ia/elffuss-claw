@@ -549,6 +549,10 @@ async function process(text, id = null, hard = false, typed = false, { attach = 
   const cerebro = agent.provider;
   let huboError = false, parado = false;
   try {
+    // Lo que pone en las fotos adjuntas, leído antes de que conteste el modelo (media-ui.js beforeTurn). Si no se pudo
+    // leer, el modelo tiene su línea de siempre; parar a mitad lo dice agent.handle con la señal ya abortada.
+    try { context = await mediaUi.beforeTurn(text, context, attach, { signal, history: agent.history }); }
+    catch (e) { if (e?.name !== 'AbortError') console.warn('[medios] no se pudo leer el texto de las fotos', e); }
     await agent.handle(text, ev => {
       if (ev.type === 'prefill') thinking.prefill?.(ev.hechos, ev.total);
       else if (ev.type === 'token') thinking.tick(ev.text);

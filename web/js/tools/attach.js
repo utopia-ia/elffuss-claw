@@ -8,7 +8,7 @@
 // PDF text comes from PDF.js and Word text from the document's own XML, both pinned with the SDK copy
 // (vendor/elffuss-ai/, ai-sync.mjs). Nothing here uploads, and a file the browser cannot read says so.
 
-import { putMedia, describedLine } from './media-tools.js';
+import { putMedia, describedLine, isTextPage } from './media-tools.js';
 
 /** How much of a document the model reads with the message (characters); the rest is cut and the card says so. */
 export const DOC_BUDGET = 8000;
@@ -154,10 +154,13 @@ export function mediaContext(rec, lang) {
   const what = es ? { image: 'foto', video: 'vídeo', audio: 'audio' }[rec.kind] : { image: 'photo', video: 'video', audio: 'audio' }[rec.kind];
   // Nothing here says what to do with it (it used to end «To animate it: video.animate…», and a photo sent alone got
   // animated) or that it cannot be seen: what a picture shows comes on its own line once it is looked at
-  // (media-tools.js describedLine).
+  // (media-tools.js describedLine: its text as read, and what it shows).
   const seen = rec.kind === 'image' ? describedLine(rec, lang) : null;
-  // A picture not looked at yet says how to look (the chat looks before answering and takes this note away).
-  const unseen = rec.kind === 'image' && !seen ? (es ? ` (sin mirar todavía: para saber qué muestra, image.describe con image "${rec.id}")` : ` (not looked at yet: to know what it shows, image.describe with image "${rec.id}")`) : '';
+  // A picture not looked at yet says how to look (the chat looks before answering and takes this note away); one whose
+  // text was read and that was not described says how to know what it shows, unless it is a page of text.
+  const unseen = rec.kind !== 'image' ? ''
+    : !seen ? (es ? ` (sin mirar todavía: para leer lo que pone, image.markdown; para saber qué muestra, image.describe; con image "${rec.id}")` : ` (not looked at yet: to read what it says, image.markdown; to know what it shows, image.describe; with image "${rec.id}")`)
+    : rec.read && !rec.described && !isTextPage(rec.read) ? (es ? ` (para saber qué muestra, image.describe con image "${rec.id}")` : ` (to know what it shows, image.describe with image "${rec.id}")`) : '';
   return `[${es ? 'adjunto' : 'attached'} ${what} ${rec.id}${[size, secs].filter(Boolean).length ? ` (${[size, secs].filter(Boolean).join(', ')})` : ''}]${unseen}${seen ? '\n' + seen : ''}`;
 }
 

@@ -174,3 +174,23 @@ export function editTarget(text, ids = []) {
   if (named) return named;
   return CHANGE.test(t) || EDIT.some((re) => re.test(t)) ? ids[ids.length - 1] : null;
 }
+
+// Asking for the text of a picture («léela», «¿qué pone?», «transcríbela», «read it», «what does it say?»), not for it
+// read aloud (audio.speak) nor for what it shows. With a picture whose text was read, the turn is told to write that
+// text out whole, as read: asked «leela» about a child's letter, the chat model summed it up in tables (6-dic-2026).
+const ASKS_TEXT = [
+  /\b(?:leela|leelo|leelas|leelos|leemela|leemelo|leemelas|leemelos)\b/,
+  /\blee (?:la |el |esta |este |mi |tu )?(?:carta|texto|imagen|foto|nota|pagina|captura|cartel|tique|ticket|letra|escrito)\b/,
+  /\blee lo que (?:pone|dice|hay)\b/, /\bque (?:pone|dice|hay escrito|esta escrito)\b/,
+  /\btranscrib(?:e|ela|elo|elas|elos|eme|emela|emelo|ir|irla|irlo)\b/, /\bpasa(?:la|lo|mela|melo)? a texto\b/,
+  /\b(?:copia|copiame|dame|pasame|escribe|escribeme) el texto\b/,
+  /\bread (?:it|this|that|me|the text|the letter|the note|what it says)\b/, /\bcan you read\b/,
+  /\bwhat does (?:it|this|that|the [a-z]+) say\b/, /\bwhat(?: ?s| is) written\b/, /\btranscribe\b/,
+  /\b(?:give me|copy|type out|write out) the text\b/,
+];
+const ALOUD = /\ben voz alta\b|\baloud\b|\bout loud\b/;
+/** Does this message ask for the text written in a picture (and not for it read aloud)? */
+export function asksForText(text) {
+  const t = normalize(text);
+  return !ALOUD.test(t) && ASKS_TEXT.some((re) => re.test(t));
+}

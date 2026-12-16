@@ -26,11 +26,19 @@
     "image-to-text": {
       "dir": "sdk/image-to-text",
       "commit": "fd2767ac5b11e707351f471cb17e730056ecc975"
+    },
+    "ocr": {
+      "dir": "sdk/ocr",
+      "commit": "83f326a218ae81392199ee25a3cdd5f178a84622"
     }
   },
   "registry": [
     {
       "commit": "fd2767ac5b11e707351f471cb17e730056ecc975",
+      "path": "registry/tasks.json"
+    },
+    {
+      "commit": "83f326a218ae81392199ee25a3cdd5f178a84622",
       "path": "registry/tasks.json"
     }
   ],
@@ -1069,6 +1077,58 @@
     {
       "path": "sdk/image-to-text/worker.js",
       "sha256": "1b1f9d11e407533bbdab3c459aeb1612fd4fc679f4e915f72c91d6aac19c6861"
+    },
+    {
+      "path": "sdk/ocr/config.js",
+      "sha256": "9b9e7fd22223d8b7b009d9a59fe6a414872886da1070ebef5465a33ed51cc583"
+    },
+    {
+      "path": "sdk/ocr/crop.js",
+      "sha256": "871f483c77494c8df7c929958164799a8bbb16770af071244ca672b7fe1c8951"
+    },
+    {
+      "path": "sdk/ocr/det.js",
+      "sha256": "4daf4d741b58b97919bf49ad5fb46083f8636040851e7f8ed0827977a240c249"
+    },
+    {
+      "path": "sdk/ocr/dict.js",
+      "sha256": "8ddcc3b778a546de2d81b0eda77def46adacf394ef7f74742b65af6e31702df5"
+    },
+    {
+      "path": "sdk/ocr/impl.js",
+      "sha256": "6f2f5da75556e42a731fd7372014393702b4b002fa140539fb1dff1370458bb9"
+    },
+    {
+      "path": "sdk/ocr/index.js",
+      "sha256": "d9f8443c74393d24839381923b5d60d1359d37910c10297b805792633e8e58c7"
+    },
+    {
+      "path": "sdk/ocr/markdown.js",
+      "sha256": "ddbf8d85823ea0d44f1376294bee3e1e06ad8af63de637b3841ff94dca0376d3"
+    },
+    {
+      "path": "sdk/ocr/order.js",
+      "sha256": "df5a8f6a0ee62a02fb28a734aa241918775e767624e425d8d8cdbb003e4b91b3"
+    },
+    {
+      "path": "sdk/ocr/pipeline.js",
+      "sha256": "a9303fd12dac665c875eea42751a4334e7dd66d8ed15fde27e9a06ab1fddc3af"
+    },
+    {
+      "path": "sdk/ocr/rec.js",
+      "sha256": "9b31c7ad1acd2abe6b10e933aa10cf3c84d41a454f9fff23a02ce728e7e89933"
+    },
+    {
+      "path": "sdk/ocr/sizes.js",
+      "sha256": "76e9bdd7807e2c894b970fb3b881e1503f366e9a27bc07930412937be86a7fd2"
+    },
+    {
+      "path": "sdk/ocr/tiles.js",
+      "sha256": "ff68f4972a2dcb61b20afe8185c8d93894827cebde96cb190ba06f0ed72ddcc1"
+    },
+    {
+      "path": "sdk/ocr/worker.js",
+      "sha256": "84c26e636edeb518f6824474f820bcb46bd0f0a6cdfaf0dfb25b329a5f7e449c"
     },
     {
       "path": "sdk/text-to-image/compose.js",

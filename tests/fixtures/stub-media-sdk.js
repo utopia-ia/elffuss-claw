@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 UtopiaIA
 // A stand-in for the media task modules of the elffuss-ai SDK, served ONLY by the local test server in place of
-// /vendor/elffuss-ai/sdk/{text-to-image,audio,video,video-gen}/index.js: the same classes, static estimate(),
+// /vendor/elffuss-ai/sdk/{text-to-image,audio,video,video-gen,ocr}/index.js: the same classes, static estimate(),
 // run()/generate(), onProgress by stage, signal and dispose(), with no model, no download and no GPU. The shipped page
 // never contains it.
 //
-// The test steers it through globalThis.__mediaStub = { fits, reason, slow, failRun } and reads what happened in
+// The test steers it through globalThis.__mediaStub = { fits, reason, slow, failRun, ocr } and reads what happened in
 // globalThis.__media: [{ ev: 'estimate'|'construct'|'run'|'abort'|'dispose', task, args, input }]. A module counts as
 // downloaded after its first run, so estimate() then says missingBytes 0, as the model store would.
 
 const log = (globalThis.__media = globalThis.__media || []);
 const stub = () => (globalThis.__mediaStub = globalThis.__mediaStub || {});
 const stored = (globalThis.__mediaStored = globalThis.__mediaStored || new Set());
-const SIZES = { 'text-to-image': 1_200_000_000, 'text-to-music': 1_800_000_000, 'text-to-sfx': 1_800_000_000, 'text-to-speech': 330_000_000, 'image-to-video': 120_000_000, 'text-to-video': 4_300_000_000 };
+const SIZES = { ocr: 31_000_000, 'text-to-image': 1_200_000_000, 'text-to-music': 1_800_000_000, 'text-to-sfx': 1_800_000_000, 'text-to-speech': 330_000_000, 'image-to-video': 120_000_000, 'text-to-video': 4_300_000_000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const aborted = () => Object.assign(new Error('cancelled'), { name: 'AiError', code: 'aborted' });
 
@@ -88,3 +88,18 @@ export class Video extends StubTask { constructor(o) { super('image-to-video', o
 // video-gen
 export class TextToVideo extends StubTask { constructor(o) { super('text-to-video', o); } }
 export function estimate() { return estimateOf('text-to-video'); }
+
+// ocr: the text of a picture as lines with boxes and Markdown. By default a small sign on a photo (one line, little
+// of the picture: not a page of text); __mediaStub.ocr = { lines: [{ text, box }], width, height, markdown?, low? }
+// gives another (lines: [] for a picture without text).
+export class Ocr extends StubTask {
+  constructor(o) { super('ocr', o); }
+  static estimate() { return estimateOf('ocr'); }
+  async run(input, args = {}) {
+    await this._run(input, args);
+    const o = stub().ocr || { lines: [{ text: 'BOSQUE NEVADO', box: { xmin: 4, ymin: 4, xmax: 30, ymax: 10 } }], width: 64, height: 36 };
+    const lines = o.lines.map((l) => ({ text: l.text, score: 0.95, box: l.box, polygon: [[l.box.xmin, l.box.ymin], [l.box.xmax, l.box.ymin], [l.box.xmax, l.box.ymax], [l.box.xmin, l.box.ymax]] }));
+    const text = lines.map((l) => l.text).join('\n');
+    return { text, lines, markdown: o.markdown ?? text, width: o.width, height: o.height, device: 'webgpu', orientation: 0, lowConfidence: !!o.low, tiles: 1 };
+  }
+}

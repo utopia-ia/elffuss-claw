@@ -49,7 +49,7 @@ const die = (m) => { console.error('ai-sync: ' + m); process.exit(1); };
 
 // The modules a product's media tools import, and the core they are built on. `core` first: the runtimes' manifest
 // and the licence come from its commit.
-const MODULES = ['core', 'text-to-image', 'video', 'video-gen', 'audio', 'image-to-text'];
+const MODULES = ['core', 'text-to-image', 'video', 'video-gen', 'audio', 'image-to-text', 'ocr'];
 // Registries merged into registry/tasks.json: each module's commit's tasks.json, and the entries a module ships as
 // pending (video-gen keeps its model in registry/pending/ until its weights are published).
 const RUNTIME_VARIANT = 'webgpu';   // brings WebGPU and WebAssembly; every media model declares WebGPU

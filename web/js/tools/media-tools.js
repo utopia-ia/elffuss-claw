@@ -6,6 +6,9 @@
 // questions through the hooks it passes to createMediaTools().
 //
 //   image.generate(prompt, aspect?)        TextToImage    → a PNG            id img-…
+//   image.markdown(image)                  Ocr            → the picture's text as Markdown, kept with it (and, when it
+//                                                           is a page of text, as a document doc-… of the chat)
+//   image.describe(image, question?)       ImageToText    → what a picture shows, in English (Florence-2)
 //   audio.music(prompt, seconds?)          Music          → a WAV            id aud-…
 //   audio.sfx(prompt, seconds?)            Sfx            → a WAV            id aud-…
 //   audio.speak(text, lang?)               Speech         → a WAV            id aud-…
@@ -30,12 +33,13 @@ const STORE = 'media';
 export const AUDIO_TOOLS = true;
 const isAudioTool = (name) => name.startsWith('audio.');
 const offered = (name) => AUDIO_TOOLS || !isAudioTool(name);
-export const MEDIA_TOOL_NAMES = ['image.generate', 'image.describe', 'audio.music', 'audio.sfx', 'audio.speak', 'video.animate', 'video.generate'].filter(offered);
+export const MEDIA_TOOL_NAMES = ['image.generate', 'image.markdown', 'image.describe', 'audio.music', 'audio.sfx', 'audio.speak', 'video.animate', 'video.generate'].filter(offered);
 
 const CATALOG = {
   en: [
     '- image.generate(prompt, aspect?, image?, strength?): make a picture. Write `prompt` in ENGLISH (translate the user\'s request): subject, style, light, colours. aspect: "1:1", "16:9" or "9:16". To change a picture of this chat («as a watercolour», «at night»), pass its id as image (img-…) and the change as prompt; strength 0.3 keeps it close, 0.9 almost a new one (0.7 by default)',
-    '- image.describe(image, question?): look at a picture of this chat again (its id, img-…): what it shows and the text written in it. For a picture whose description you do not have, or a detail of it (what a sign says)',
+    '- image.markdown(image): read the text written in a picture of this chat (its id, img-…) at full resolution, as Markdown: every line in reading order, with headings, lists and tables. For a letter, a page, a screenshot, a receipt or a sign: what it SAYS. Quote it as read; do not make up what it does not say',
+    '- image.describe(image, question?): look at a picture of this chat again (its id, img-…): what it shows, an automatic description in English. For the text written in it, image.markdown',
     '- audio.music(prompt, seconds?): make music. `prompt` in ENGLISH: genre, instruments, mood, tempo. seconds 5 to 60',
     '- audio.sfx(prompt, seconds?): make a sound effect. `prompt` in ENGLISH. seconds 1 to 20',
     '- audio.speak(text, lang?): read a text aloud. `text` in the user\'s language, as it should be heard; lang "es" or "en"',
@@ -44,7 +48,8 @@ const CATALOG = {
   ],
   es: [
     '- image.generate(prompt, aspect?, image?, strength?): hacer una imagen. Escribe `prompt` en INGLÉS (traduce lo que pide el usuario): tema, estilo, luz, colores. aspect: "1:1", "16:9" o "9:16". Para cambiar una imagen de esta conversación («en acuarela», «de noche»), pasa su id en image (img-…) y el cambio en prompt; strength 0.3 la deja parecida, 0.9 casi nueva (0,7 por defecto)',
-    '- image.describe(image, question?): volver a mirar una imagen de esta conversación (su id, img-…): lo que muestra y el texto escrito en ella. Para una imagen cuya descripción no tienes, o un detalle (qué pone en un cartel)',
+    '- image.markdown(image): leer el texto escrito en una imagen de esta conversación (su id, img-…) a resolución completa, en Markdown: cada línea en orden de lectura, con títulos, listas y tablas. Para una carta, una página, una captura, un tique o un cartel: lo que PONE. Cítalo tal como se lee; no inventes lo que no pone',
+    '- image.describe(image, question?): volver a mirar una imagen de esta conversación (su id, img-…): lo que muestra, una descripción automática en inglés. Para el texto escrito en ella, image.markdown',
     '- audio.music(prompt, seconds?): hacer música. `prompt` en INGLÉS: género, instrumentos, ánimo, tempo. seconds de 5 a 60',
     '- audio.sfx(prompt, seconds?): hacer un efecto de sonido. `prompt` en INGLÉS. seconds de 1 a 20',
     '- audio.speak(text, lang?): leer un texto en voz alta. `text` en el idioma del usuario, tal como debe sonar; lang "es" o "en"',
@@ -70,7 +75,9 @@ export const MEDIA_ALIASES = Object.fromEntries(Object.entries({
   music: 'audio.music', make_music: 'audio.music', generate_music: 'audio.music', 'audio.generate_music': 'audio.music',
   sfx: 'audio.sfx', sound_effect: 'audio.sfx', make_sound: 'audio.sfx', 'audio.sound': 'audio.sfx',
   speak: 'audio.speak', tts: 'audio.speak', text_to_speech: 'audio.speak', say: 'audio.speak', 'audio.tts': 'audio.speak',
-  describe_image: 'image.describe', image_describe: 'image.describe', 'image.look': 'image.describe', 'image.read': 'image.describe', look_at_image: 'image.describe', see_image: 'image.describe', 'image.see': 'image.describe',
+  describe_image: 'image.describe', image_describe: 'image.describe', 'image.look': 'image.describe', look_at_image: 'image.describe', see_image: 'image.describe', 'image.see': 'image.describe',
+  'image.read': 'image.markdown', read_image: 'image.markdown', image_read: 'image.markdown', 'image.ocr': 'image.markdown', ocr: 'image.markdown',
+  image_to_markdown: 'image.markdown', image_markdown: 'image.markdown', 'image.text': 'image.markdown', read_text: 'image.markdown', 'image.to_markdown': 'image.markdown',
   animate: 'video.animate', animate_image: 'video.animate', image_to_video: 'video.animate', 'image.animate': 'video.animate',
   generate_video: 'video.generate', make_video: 'video.generate', text_to_video: 'video.generate', 'video.create': 'video.generate',
 }).filter(([, tool]) => offered(tool)));
@@ -104,6 +111,12 @@ const SPEC = {
       const prompt = pics.caption && mod.composePrompt ? mod.composePrompt(pics.caption, o.prompt).prompt : o.prompt;
       return task.generate({ prompt, image: pics.image.blob, ...(o.strength != null ? { strength: o.strength } : {}), ...(o.seed != null ? { seed: o.seed } : {}) }, { signal });
     },
+  },
+  // Reading the text of a picture: the SDK's OCR at full resolution, as Markdown, kept with the picture (read()).
+  'image.markdown': {
+    module: 'ocr', cls: 'Ocr', kind: 'image', prefix: 'img', image: true, markdown: true,
+    args: (a) => ({ image: str(a.image ?? a.id ?? a.media) }),
+    need: () => null,
   },
   // Looking again at a picture: Florence-2 (elffuss-ai image-to-text), its description kept with the picture (describe()).
   'image.describe': {
@@ -188,6 +201,7 @@ const W = {
     made: { image: 'Picture', audio: 'Audio', video: 'Video' },
     seen: (id, d) => describedLine({ id, described: d }, 'en'),
     unseen: (r) => `(the picture could not be looked at${r ? `: ${r}` : ''}; say so if asked what it shows, and do not guess)`,
+    unread: (r) => `(the text of the picture could not be read${r ? `: ${r}` : ''}; say so if asked what it says, and do not guess)`,
     done: (kind, id, extra) => `${W.en.made[kind]} ${id} made${extra ? ` (${extra})` : ''} and shown to the user, with a download button. To use it later, pass "${id}".`,
     failed: (m) => `It could not be made: ${m}`,
     reasons: {
@@ -207,7 +221,7 @@ const W = {
       encode: 'Reading the description…', step: (i, n) => `Step ${i} of ${n}`, decode: 'Decoding…', 'encode-png': 'Saving the picture…',
       depth: 'Measuring the depth…', inpaint: 'Painting behind what is near…', render: (i, n) => `Frame ${i} of ${n}`, mux: 'Writing the video file…',
       phonemes: 'Reading the text…', chunk: (i, n) => `Sentence ${i} of ${n}`, load: 'Loading the model…', download: 'Downloading the model…',
-      unload: 'Freeing the graphics card…', working: 'Working…', running: 'Looking at the picture…',
+      unload: 'Freeing the graphics card…', working: 'Working…', running: 'Looking at the picture…', reading: 'Reading the text…',
       keyframe: (i, n) => `Keyframe ${i} of ${n}`, clip: (i, n) => `Shot ${i} of ${n}`,
     },
   },
@@ -220,6 +234,7 @@ const W = {
     made: { image: 'Imagen', audio: 'Audio', video: 'Vídeo' },
     seen: (id, d) => describedLine({ id, described: d }, 'es'),
     unseen: (r) => `(no se pudo describir la imagen${r ? `: ${r}` : ''}; si te preguntan qué muestra, dilo así y no lo inventes)`,
+    unread: (r) => `(no se pudo leer el texto de la imagen${r ? `: ${r}` : ''}; si te preguntan qué pone, dilo así y no lo inventes)`,
     done: (kind, id, extra) => `${W.es.made[kind]} ${id} hecho${extra ? ` (${extra})` : ''} y mostrado al usuario, con un botón para descargarlo. Para usarlo después, pasa "${id}".`,
     failed: (m) => `No se ha podido hacer: ${m}`,
     reasons: {
@@ -239,7 +254,7 @@ const W = {
       encode: 'Leyendo la descripción…', step: (i, n) => `Paso ${i} de ${n}`, decode: 'Decodificando…', 'encode-png': 'Guardando la imagen…',
       depth: 'Midiendo la profundidad…', inpaint: 'Pintando lo que queda detrás…', render: (i, n) => `Fotograma ${i} de ${n}`, mux: 'Escribiendo el vídeo…',
       phonemes: 'Leyendo el texto…', chunk: (i, n) => `Frase ${i} de ${n}`, load: 'Cargando el modelo…', download: 'Descargando el modelo…',
-      unload: 'Liberando la tarjeta gráfica…', working: 'Trabajando…', running: 'Mirando la imagen…',
+      unload: 'Liberando la tarjeta gráfica…', working: 'Trabajando…', running: 'Mirando la imagen…', reading: 'Leyendo el texto…',
       keyframe: (i, n) => `Fotograma clave ${i} de ${n}`, clip: (i, n) => `Plano ${i} de ${n}`,
     },
   },
@@ -348,21 +363,70 @@ function newMediaId(prefix) {
 }
 export const PREFIX = { image: 'img', audio: 'aud', video: 'vid', doc: 'doc' };
 
+/** How much of a picture's text the model reads with the message (characters, whole lines); the rest is cut and said. */
+export const TEXT_BUDGET = 6000;
+
 /**
- * The line the model reads about a picture it has looked at (rec.described = { caption, text } from image.describe),
- * or null when it has not. The caption is English, as the model writes it; the chat model answers in the user's
- * language.
+ * A picture's text as the model reads it: a head that says it was read at full resolution, the Markdown (at most
+ * TEXT_BUDGET characters, whole lines) and an end line, so where it stops is never in doubt.
+ */
+export function textBlock(id, read, lang) {
+  const es = lang === 'es';
+  const md = String(read?.markdown || '').trim();
+  const lines = md.split('\n');
+  let kept = lines, cut = false;
+  if (md.length > TEXT_BUDGET) {
+    kept = [];
+    let n = 0;
+    for (const l of lines) { if (n + l.length + 1 > TEXT_BUDGET) break; kept.push(l); n += l.length + 1; }
+    cut = true;
+  }
+  const total = lines.filter((l) => l.trim()).length, shown = kept.filter((l) => l.trim()).length;
+  const doubt = read?.lowConfidence ? (es ? ' (lectura dudosa: puede tener errores)' : ' (an uncertain reading: it may have mistakes)') : '';
+  const part = cut ? (es ? `; solo las primeras ${shown} líneas de ${total}` : `; only the first ${shown} of ${total} lines`) : '';
+  return es
+    ? `[${id}] Texto leído en la imagen, a resolución completa y en orden de lectura${doubt}${part}:\n${kept.join('\n')}\n[fin del texto de ${id}]`
+    : `[${id}] Text read in the picture, at full resolution, in reading order${doubt}${part}:\n${kept.join('\n')}\n[end of the text of ${id}]`;
+}
+
+/**
+ * What the model reads about a picture it has looked at, or null when it has not: its text as read (rec.read, from
+ * image.markdown) and what it shows (rec.described.caption, from image.describe). The caption is Florence-2's, always
+ * in English and sometimes wrong: it says so. A picture looked at before the text reader existed keeps the text
+ * Florence-2 read at low resolution, said as such.
  */
 export function describedLine(rec, lang) {
-  const d = rec?.described;
-  if (!d || !(d.caption || d.text)) return null;
   const es = lang === 'es';
-  const cap = String(d.caption || '').trim();
-  const txt = String(d.text || '').trim();
-  return es
-    ? `[${rec.id}] Lo que se ve (descrito en inglés): ${cap || '—'}${txt ? ` · Texto visible: «${txt}»` : ' · Sin texto visible.'}`
-    : `[${rec.id}] What it shows: ${cap || '—'}${txt ? ` · Visible text: "${txt}"` : ' · No visible text.'}`;
+  const d = rec?.described, r = rec?.read;
+  const cap = String(d?.caption || '').trim();
+  const out = [];
+  if (cap) out.push(es ? `[${rec.id}] Descripción automática de lo que se ve (en inglés; puede equivocarse): ${cap}` : `[${rec.id}] Automatic description of what it shows (it may be wrong): ${cap}`);
+  if (r && String(r.markdown || '').trim()) out.push(textBlock(rec.id, r, lang));
+  else if (r) out.push(es ? `[${rec.id}] No tiene texto escrito.` : `[${rec.id}] There is no written text in it.`);
+  else if (String(d?.text || '').trim()) {
+    const txt = String(d.text).trim();
+    out.push(es ? `[${rec.id}] Texto visible (leído a baja resolución, puede estar mal): «${txt}»` : `[${rec.id}] Visible text (read at low resolution, it may be wrong): "${txt}"`);
+  } else if (cap) out[0] += es ? ' · Sin texto visible.' : ' · No visible text.';
+  return out.length ? out.join('\n') : null;
 }
+
+/** Share of a picture covered by the boxes of its lines (0-1). */
+export function textCoverage(out) {
+  const area = (out?.width || 0) * (out?.height || 0);
+  if (!(area > 0)) return 0;
+  let s = 0;
+  for (const l of out.lines || []) { const b = l.box; if (b) s += Math.max(0, b.xmax - b.xmin) * Math.max(0, b.ymax - b.ymin); }
+  return Math.min(1, s / area);
+}
+
+/**
+ * A picture that is a page of text (a letter, a screenshot, a receipt): what it says is all there is to it, so it is
+ * not described (Florence-2's caption of a page is «a page of text» at best, and invents at worst).
+ */
+export const isTextPage = (read) => !!read && ((read.lines >= 8 && read.coverage >= 0.06) || read.coverage >= 0.2);
+
+/** Fewest lines of text for the Markdown to be kept as a document of the chat too (Mis documentos). */
+export const DOC_MIN_LINES = 3;
 
 /**
  * Keep a media item: { kind: image|audio|video|doc, mime, blob, name?, chat?, source: 'made'|'attached'|'voice', meta? }.
@@ -481,6 +545,15 @@ export function createMediaTools(hooks) {
     }
     const stop = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
     if (signal?.aborted) throw stop();
+    // Reading a picture's text: the Markdown, kept with it, is what the model reads; the turn goes on.
+    if (spec.markdown) {
+      const r = await read(summary.image, { signal, onProgress, lang, chat });
+      if (r.error != null || r.reason) {
+        const say = r.reason === 'denied' ? w.unread('') : w.unread(r.error || '');
+        return { text: say, say: '', result: { ...summary, error: r.reason === 'denied' ? '' : r.error, denied: r.reason === 'denied', need: r.bytes || null, kindNeeded: 'vision' } };
+      }
+      return { text: describedLine({ id: summary.image, read: r }, lang), result: { ...summary, read: { lines: r.lines, chars: r.markdown.length, lowConfidence: !!r.lowConfidence, doc: r.doc || null } } };
+    }
     // Looking again at a picture: the description, kept with it, is what the model reads; the turn goes on.
     if (spec.describe) {
       const d = await describe(summary.image, { signal, onProgress, lang, fresh: !!o.question && !(await getMedia(summary.image))?.described?.text });
@@ -552,7 +625,7 @@ export function createMediaTools(hooks) {
    * download (kind 'vision'); on a phone the chat model steps aside while it runs. Returns { caption, text } or
    * { error, reason, bytes? } (reason 'denied' when the user said no). Throws an AbortError when `signal` stops it.
    */
-  async function describe(id, { signal, onProgress = () => {}, lang = hooks.lang(), fresh = false } = {}) {
+  async function describe(id, { signal, onProgress = () => {}, lang = hooks.lang(), fresh = false, want = 'all' } = {}) {
     const w = words(lang);
     const stop = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
     const rec = await getMedia(id);
@@ -578,7 +651,7 @@ export function createMediaTools(hooks) {
       if (globalThis.matchMedia?.('(pointer: coarse)').matches) { onProgress({ text: w.stage.unload, pct: null }); await hooks.unloadLlm(); unloaded = true; }
       task = new mod.ImageToText({ store: e.store, runtime: e.runtime, onProgress: (p) => { try { onProgress(progressWords(p, lang)); } catch { /* painting */ } } });
       let out;
-      try { out = await task.run(rec.blob, { signal }); } catch (err) {
+      try { out = await task.run(rec.blob, { signal, ...(want !== 'all' ? { want } : {}) }); } catch (err) {
         if (signal?.aborted || err?.code === 'aborted' || err?.name === 'AbortError') throw stop();
         return { error: err?.message || String(err), reason: 'failed' };
       }
@@ -586,6 +659,67 @@ export function createMediaTools(hooks) {
       const fresh2 = await getMedia(id);
       if (fresh2) { fresh2.described = described; await tx('readwrite', (s) => (s ? s.put(fresh2) : (mem.set(id, fresh2), null))).catch(() => {}); }
       return described;
+    } finally {
+      try { await task?.dispose(); } catch { /* releasing */ }
+      release(); busy = null;
+      if (unloaded) Promise.resolve().then(() => hooks.reloadLlm()).catch(() => {});
+    }
+  }
+
+  /**
+   * The text of a picture of this browser, read at full resolution by the SDK's OCR, as Markdown: { markdown, lines,
+   * lowConfidence, coverage, width, height, doc? }, kept with the picture (rec.read) so it is read once. A picture whose
+   * text has DOC_MIN_LINES lines or more is kept as a document of the chat too (kind 'doc', text/markdown, meta.from:
+   * the picture), and `doc` is its id. The first time, the product's consent for the download (kind 'vision'); on a
+   * phone the chat model steps aside while it runs. Returns that, or { error, reason, bytes? } (reason 'denied' when
+   * the user said no). Throws an AbortError when `signal` stops it.
+   */
+  async function read(id, { signal, onProgress = () => {}, lang = hooks.lang(), fresh = false, chat = null } = {}) {
+    const w = words(lang);
+    const stop = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
+    const rec = await getMedia(id);
+    if (!rec || rec.kind !== 'image') return { error: w.notImage(id), reason: 'not-image' };
+    if (rec.read && !fresh) return { ...rec.read, cached: true };
+    while (busy) { try { await busy; } catch { /* the previous one reported its own end */ } }
+    let release;
+    busy = new Promise((r) => { release = r; });
+    let unloaded = false, task = null;
+    try {
+      let mod, e;
+      try { mod = await module('ocr'); e = await env(); } catch (err) { console.warn('[media] ocr did not load', err); }
+      if (!mod || !e) return { error: w.reasons['sdk-unavailable'], reason: 'sdk-unavailable' };
+      const est = await mod.Ocr.estimate({ store: e.store }).catch(() => ({ fits: false, reason: 'device-unsupported' }));
+      if (!est.fits) return { error: w.reasons[est.reason] || est.reason || w.reasons['device-unsupported'], reason: est.reason || 'device-unsupported' };
+      const toGet = est.missingBytes == null ? est.downloadBytes : est.missingBytes;
+      if (toGet > 0) {
+        const ok = await hooks.consent({ tool: 'image.markdown', kind: 'vision', bytes: toGet, total: est.downloadBytes || toGet });
+        if (signal?.aborted) throw stop();
+        if (!ok) return { error: '', reason: 'denied', bytes: toGet };
+      }
+      if (globalThis.matchMedia?.('(pointer: coarse)').matches) { onProgress({ text: w.stage.unload, pct: null }); await hooks.unloadLlm(); unloaded = true; }
+      task = new mod.Ocr({ store: e.store, runtime: e.runtime, onProgress: (p) => {
+        try { onProgress(p?.status === 'running' ? { text: w.stage.reading, pct: null } : progressWords(p, lang)); } catch { /* painting */ }
+      } });
+      let out;
+      try { out = await task.run(rec.blob, { signal }); } catch (err) {
+        if (signal?.aborted || err?.code === 'aborted' || err?.name === 'AbortError') throw stop();
+        return { error: err?.message || String(err), reason: 'failed' };
+      }
+      // A line with no letter or digit is not text: a drawing of two trees was read as «_» (16-dic-2026).
+      const words = (l) => /[\p{L}\p{N}]/u.test(l);
+      const lines = (out?.lines || []).filter((l) => words(String(l.text || '')));
+      const markdown = String(out?.markdown || '').split('\n').filter((l) => !l.trim() || words(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      const got = { markdown, lines: lines.length, lowConfidence: lines.length > 0 && !!out?.lowConfidence, coverage: Math.round(textCoverage({ ...out, lines }) * 1000) / 1000,
+        width: out?.width || 0, height: out?.height || 0, at: Date.now() };
+      if (got.lines >= DOC_MIN_LINES) {
+        const name = String(rec.name || id).replace(/\.[a-z0-9]{2,4}$/i, '') + '.md';
+        const doc = await putMedia({ kind: 'doc', source: 'made', mime: 'text/markdown', name, blob: new Blob([markdown + '\n'], { type: 'text/markdown' }), text: markdown,
+          chat: chat || rec.chat || null, meta: { from: id, lines: got.lines, ...(got.lowConfidence ? { lowConfidence: true } : {}) } }).catch(() => null);
+        if (doc) got.doc = doc.id;
+      }
+      const fresh2 = await getMedia(id);
+      if (fresh2) { fresh2.read = got; await tx('readwrite', (s) => (s ? s.put(fresh2) : (mem.set(id, fresh2), null))).catch(() => {}); }
+      return got;
     } finally {
       try { await task?.dispose(); } catch { /* releasing */ }
       release(); busy = null;
@@ -634,5 +768,5 @@ export function createMediaTools(hooks) {
     }
   }
 
-  return { run, transcribe, describe, base, isMediaTool, lines: mediaToolLines, rule: mediaRule };
+  return { run, transcribe, describe, read, base, isMediaTool, lines: mediaToolLines, rule: mediaRule };
 }
