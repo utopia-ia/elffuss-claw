@@ -10,8 +10,8 @@
 import { t as tr, uiLang } from './i18n.js';
 import { mediaUrl, mediaKindOf, downloadName, formatBytes, getMedia } from './tools/media-tools.js';
 import { asksForText } from './tools/media-intent.js';
-import { attachFile, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote } from './tools/attach.js';
-import { AI_BASE, transcribe, CHAT, readText } from './tools/media.js';
+import { attachFile, docContext, mediaContext, kindOf, DOC_ACCEPT, canRecord, recorderPanel, peaksCanvas, startRecording, toMono16k, keepVoiceNote, renderPdfPage, mergeScans, DOC_BUDGET } from './tools/attach.js';
+import { AI_BASE, transcribe, CHAT, readText, readScans } from './tools/media.js';
 
 const $ = (id) => document.getElementById(id);
 const lang = () => (uiLang() === 'es' ? 'es' : 'en');
@@ -175,23 +175,39 @@ export function attachmentContext(recs) {
   return { kept, context };
 }
 
-// Lo que se le dice al modelo cuando piden el texto de una imagen ya leída (las mismas palabras que el chat de
-// elffuss.com, tools.js READ): con «leela», el modelo resumía la carta de un niño en tablas (6-dic-2026).
+// Lo que se le dice al modelo cuando piden el texto de lo adjuntado, una imagen ya leída o un documento (las mismas
+// palabras que el chat de elffuss.com, tools.js READ): con «leela», el modelo resumía la carta de un niño en tablas
+// (6-dic-2026).
 const READ_HINT = {
-  es: 'El usuario pide el texto de la imagen: escríbelo entero, tal como se ha leído, línea a línea y en su orden. No lo resumas ni lo reorganices, y no añadas nada; como mucho, una frase antes.',
-  en: 'The user asks for the text of the picture: write it out whole, as it was read, line by line and in its order. Do not summarise or rearrange it, and add nothing; one sentence before it at most.',
+  es: 'El usuario pide el texto de lo que ha adjuntado: escríbelo entero, tal como se ha leído, línea a línea y en su orden. No lo resumas ni lo reorganices, y no añadas nada; como mucho, una frase antes.',
+  en: 'The user asks for the text of what was attached: write it out whole, as it was read, line by line and in its order. Do not summarise or rearrange it, and add nothing; one sentence before it at most.',
 };
-const hasReadText = (s) => /^\[img-[a-z2-9]{4}\] (?:Texto leído|Text read)/m.test(String(s || ''));
+const hasReadText = (s) => /^\[(?:img-[a-z2-9]{4}\] (?:Texto leído|Text read)|(?:documento|document) doc-[a-z2-9]{4} )/m.test(String(s || ''));
 
 /**
  * Antes de que conteste el modelo (kernel.js en Claw, conversations.js en Code): el texto de las fotos adjuntas al
  * mensaje se lee a resolución completa (tools/media.js readText: el OCR del SDK, en Markdown) y entra en su línea del
  * contexto, para que el modelo lea lo que pone una carta o una captura y no «sin mirar todavía». Una foto que no se pudo
- * leer se queda con su línea. Si piden ese texto («léela», «¿qué pone?»), se le dice que lo escriba entero, tal cual.
+ * leer se queda con su línea; las páginas escaneadas de un PDF (sin texto propio) se leen igual. Si piden ese texto
+ * («léela», «¿qué pone?»), se le dice que lo escriba entero, tal cual.
  * Devuelve el contexto del mensaje.
  */
 export async function beforeTurn(text, context, attach, { signal, history = [] } = {}) {
   let out = String(context || '');
+  // Un PDF con páginas escaneadas (sin texto propio): esas páginas se leen como imágenes y el bloque del documento se
+  // rehace con su texto.
+  for (const a of attach || []) {
+    if (a.kind !== 'doc' || !a.meta?.scanned?.length) continue;
+    let r;
+    try { r = await readScans(a.id, { signal, render: (blob, n) => renderPdfPage(blob, n, { base: AI_BASE }), merge: mergeScans }); }
+    catch (e) { if (e?.name === 'AbortError') throw e; continue; }
+    if (!r || r.error != null || r.reason) continue;
+    const text = String(r.text || '').trim();
+    const truncated = text.length > DOC_BUDGET;
+    const block = docContext({ id: a.id, name: a.name, pages: a.meta?.pages, chars: text.length, truncated, excerpt: truncated ? text.slice(0, DOC_BUDGET) : text }, lang());
+    const re = new RegExp(`\\[(?:documento|document) ${a.id} [^\\n]*\\n[\\s\\S]*?\\n\\[(?:fin del documento|end of document)\\]`);
+    out = re.test(out) ? out.replace(re, () => block) : (out ? out + '\n\n' : '') + block;
+  }
   for (const a of attach || []) {
     if (a.kind !== 'image') continue;
     const before = mediaContext(a, lang());

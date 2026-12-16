@@ -222,6 +222,7 @@ const W = {
       depth: 'Measuring the depth…', inpaint: 'Painting behind what is near…', render: (i, n) => `Frame ${i} of ${n}`, mux: 'Writing the video file…',
       phonemes: 'Reading the text…', chunk: (i, n) => `Sentence ${i} of ${n}`, load: 'Loading the model…', download: 'Downloading the model…',
       unload: 'Freeing the graphics card…', working: 'Working…', running: 'Looking at the picture…', reading: 'Reading the text…',
+      page: (i, n) => `Reading scanned page ${i} of ${n}…`,
       keyframe: (i, n) => `Keyframe ${i} of ${n}`, clip: (i, n) => `Shot ${i} of ${n}`,
     },
   },
@@ -255,6 +256,7 @@ const W = {
       depth: 'Midiendo la profundidad…', inpaint: 'Pintando lo que queda detrás…', render: (i, n) => `Fotograma ${i} de ${n}`, mux: 'Escribiendo el vídeo…',
       phonemes: 'Leyendo el texto…', chunk: (i, n) => `Frase ${i} de ${n}`, load: 'Cargando el modelo…', download: 'Descargando el modelo…',
       unload: 'Liberando la tarjeta gráfica…', working: 'Trabajando…', running: 'Mirando la imagen…', reading: 'Leyendo el texto…',
+      page: (i, n) => `Leyendo la página escaneada ${i} de ${n}…`,
       keyframe: (i, n) => `Fotograma clave ${i} de ${n}`, clip: (i, n) => `Plano ${i} de ${n}`,
     },
   },
@@ -728,6 +730,70 @@ export function createMediaTools(hooks) {
   }
 
   /**
+   * The scanned pages of a PDF of this browser (attach.js lists them in meta.scanned), read like pictures: each page
+   * drawn by `render(blob, n)` (attach.js renderPdfPage) and read by the SDK's OCR, its Markdown put in place of the
+   * page's empty text by `merge(text, pages, read)` (attach.js mergeScans). Kept with the document (its text, and
+   * meta.scansRead), so it is read once. The first time, the product's consent for the download (kind 'vision'); on a
+   * phone the chat model steps aside while it runs. Returns { text, read: [page numbers], lowConfidence } or
+   * { error, reason, bytes? }. Throws an AbortError when `signal` stops it.
+   */
+  async function readScans(id, { render, merge, signal, onProgress = () => {}, lang = hooks.lang() } = {}) {
+    const w = words(lang);
+    const stop = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
+    const rec = await getMedia(id);
+    if (!rec || rec.kind !== 'doc') return { error: `${id} is not a document`, reason: 'not-doc' };
+    if (rec.meta?.scansRead) return { text: rec.text || '', read: rec.meta.scansRead, lowConfidence: !!rec.meta.scansLow, cached: true };
+    const pages = (rec.meta?.scanned || []).filter((n) => Number.isInteger(n) && n > 0);
+    if (!pages.length) return { text: rec.text || '', read: [] };
+    while (busy) { try { await busy; } catch { /* the previous one reported its own end */ } }
+    let release;
+    busy = new Promise((r) => { release = r; });
+    let unloaded = false, task = null;
+    try {
+      let mod, e;
+      try { mod = await module('ocr'); e = await env(); } catch (err) { console.warn('[media] ocr did not load', err); }
+      if (!mod || !e) return { error: w.reasons['sdk-unavailable'], reason: 'sdk-unavailable' };
+      const est = await mod.Ocr.estimate({ store: e.store }).catch(() => ({ fits: false, reason: 'device-unsupported' }));
+      if (!est.fits) return { error: w.reasons[est.reason] || est.reason || w.reasons['device-unsupported'], reason: est.reason || 'device-unsupported' };
+      const toGet = est.missingBytes == null ? est.downloadBytes : est.missingBytes;
+      if (toGet > 0) {
+        const ok = await hooks.consent({ tool: 'image.markdown', kind: 'vision', bytes: toGet, total: est.downloadBytes || toGet });
+        if (signal?.aborted) throw stop();
+        if (!ok) return { error: '', reason: 'denied', bytes: toGet };
+      }
+      if (globalThis.matchMedia?.('(pointer: coarse)').matches) { onProgress({ text: w.stage.unload, pct: null }); await hooks.unloadLlm(); unloaded = true; }
+      task = new mod.Ocr({ store: e.store, runtime: e.runtime });
+      const read = [];
+      let low = false;
+      for (const [i, n] of pages.entries()) {
+        if (signal?.aborted) throw stop();
+        onProgress({ text: w.stage.page(i + 1, pages.length), pct: Math.round((i / pages.length) * 100) });
+        let out;
+        try { out = await task.run(await render(rec.blob, n), { signal }); } catch (err) {
+          if (signal?.aborted || err?.code === 'aborted' || err?.name === 'AbortError') throw stop();
+          return { error: err?.message || String(err), reason: 'failed' };
+        }
+        // A line with no letter or digit is not text (as in read()).
+        const md = String(out?.markdown || '').split('\n').filter((l) => !l.trim() || /[\p{L}\p{N}]/u.test(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        read.push({ n, markdown: md });
+        low = low || (!!out?.lowConfidence && !!md);
+      }
+      const text = merge(rec.text || '', rec.meta?.pages || 1, read);
+      const fresh = await getMedia(id);
+      if (fresh) {
+        fresh.text = text;
+        fresh.meta = { ...(fresh.meta || {}), scansRead: pages, chars: text.length, ...(low ? { scansLow: true } : {}) };
+        await tx('readwrite', (s) => (s ? s.put(fresh) : (mem.set(id, fresh), null))).catch(() => {});
+      }
+      return { text, read: pages, lowConfidence: low };
+    } finally {
+      try { await task?.dispose(); } catch { /* releasing */ }
+      release(); busy = null;
+      if (unloaded) Promise.resolve().then(() => hooks.reloadLlm()).catch(() => {});
+    }
+  }
+
+  /**
    * Write down a voice note in this browser (Whisper, vendor/elffuss-asr/ next to the SDK copy). `samples`: mono at
    * 16 kHz. The language is always given (Whisper without one writes English). The first time, the product's consent
    * for the download (kind 'voice'). On a phone the chat model steps aside while it runs, as for the media tasks.
@@ -768,5 +834,5 @@ export function createMediaTools(hooks) {
     }
   }
 
-  return { run, transcribe, describe, read, base, isMediaTool, lines: mediaToolLines, rule: mediaRule };
+  return { run, transcribe, describe, read, readScans, base, isMediaTool, lines: mediaToolLines, rule: mediaRule };
 }

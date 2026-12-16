@@ -6,7 +6,9 @@
 // Whisper running in this browser (asr.js). The same file is in the chat, Claw and Code.
 //
 // PDF text comes from PDF.js and Word text from the document's own XML, both pinned with the SDK copy
-// (vendor/elffuss-ai/, ai-sync.mjs). Nothing here uploads, and a file the browser cannot read says so.
+// (vendor/elffuss-ai/, ai-sync.mjs). A PDF page with no text of its own (a scan) is listed in `scanned`, and
+// renderPdfPage() draws it for the SDK's text reader (media-tools.js readScans). Nothing here uploads, and a file the
+// browser cannot read says so.
 
 import { putMedia, describedLine, isTextPage } from './media-tools.js';
 
@@ -14,6 +16,13 @@ import { putMedia, describedLine, isTextPage } from './media-tools.js';
 export const DOC_BUDGET = 8000;
 /** Largest file read at all. */
 export const MAX_FILE = 50 * 1024 * 1024;
+/**
+ * A PDF page with fewer letters and digits than this in its own text is a scan (at most a page number): its text is
+ * read from its picture. A page with a few words of its own (a cover, «Factura 42») keeps them.
+ */
+export const SCAN_MIN_CHARS = 3;
+/** At most this many scanned pages of a PDF are read (the first ones). */
+export const MAX_SCAN_PAGES = 10;
 
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|jsonl|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|rb|go|rs|java|kt|c|h|cc|cpp|hpp|cs|php|sh|zsh|bash|sql|ya?ml|toml|ini|cfg|conf|log|srt|vtt|tex|rst|org|env|gitignore|dockerfile)$/i;
 const TEXT_MIME = /^(text\/|application\/(json|xml|x-yaml|yaml|javascript|x-sh|sql|csv))/i;
@@ -50,7 +59,7 @@ async function loadPdfjs(base) {
 async function pdfText(file, base, signal) {
   const { lib, cMapUrl } = await loadPdfjs(base);
   const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl, cMapPacked: true, isEvalSupported: false, useSystemFonts: false, disableFontFace: true }).promise;
-  const pages = [];
+  const pages = [], scanned = [];
   try {
     for (let i = 1; i <= doc.numPages; i++) {
       if (signal?.aborted) throw errorOf('aborted', 'stopped');
@@ -58,9 +67,60 @@ async function pdfText(file, base, signal) {
       let s = '';
       for (const it of tc.items) s += (it.str || '') + (it.hasEOL ? '\n' : '');
       pages.push(s.replace(/[ \t]+\n/g, '\n').trim());
+      if ((s.match(/[\p{L}\p{N}]/gu) || []).length < SCAN_MIN_CHARS && scanned.length < MAX_SCAN_PAGES) scanned.push(i);
       if (pages.join('\n\n').length > DOC_BUDGET * 4) break;   // enough to fill the budget; the rest is not read
     }
-    return { text: pages.map((p, i) => (doc.numPages > 1 ? `[page ${i + 1}]\n${p}` : p)).join('\n\n'), pages: doc.numPages };
+    return { text: joinPages(pages, doc.numPages), pages: doc.numPages, scanned };
+  } finally { try { await doc.destroy(); } catch { /* gone */ } }
+}
+
+/** The text of a PDF's pages as the model reads it: with «[page N]» before each when there is more than one. */
+export function joinPages(pages, total = pages.length) {
+  return pages.map((p, i) => (total > 1 ? `[page ${i + 1}]\n${p}` : p)).join('\n\n');
+}
+
+/** The pages of a PDF's text, back from joinPages (index 0 is page 1). */
+export function splitPages(text, total) {
+  if (!(total > 1)) return [String(text || '')];
+  const out = [];
+  for (const m of String(text || '').matchAll(/(?:^|\n\n)\[page (\d+)\]\n([\s\S]*?)(?=\n\n\[page \d+\]\n|$)/g)) out[Number(m[1]) - 1] = m[2];
+  return out;
+}
+
+/**
+ * A PDF's text with the text read from its scanned pages put in their place (media-tools.js readScans).
+ * @param {string} text joinPages of the PDF's pages
+ * @param {number} total its number of pages
+ * @param {{ n: number, markdown: string }[]} read
+ */
+export function mergeScans(text, total, read) {
+  const pages = splitPages(text, total);
+  for (const r of read) pages[r.n - 1] = r.markdown;
+  return joinPages(Array.from({ length: Math.max(pages.length, 1) }, (_, i) => pages[i] || ''), total);
+}
+
+/**
+ * One page of a PDF drawn at about `side` pixels on its long side (A4 at about 300 dpi), as the RGBA pixels the SDK's
+ * text reader takes. On the page (it needs a canvas).
+ * @param {Blob} blob the PDF
+ * @param {number} n the page, from 1
+ * @param {{ base: string|URL, side?: number }} opts `base`: the URL of vendor/elffuss-ai/
+ */
+export async function renderPdfPage(blob, n, { base, side = 3000 } = {}) {
+  const { lib, cMapUrl } = await loadPdfjs(new URL(String(base), location.href).href);
+  const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), cMapUrl, cMapPacked: true, isEvalSupported: false, useSystemFonts: false, disableFontFace: true }).promise;
+  try {
+    const page = await doc.getPage(n);
+    const v1 = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: side / Math.max(v1.width, v1.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width); canvas.height = Math.round(viewport.height);
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: g, viewport }).promise;
+    const img = g.getImageData(0, 0, canvas.width, canvas.height);
+    canvas.width = canvas.height = 0;
+    return img;
   } finally { try { await doc.destroy(); } catch { /* gone */ } }
 }
 
@@ -133,7 +193,8 @@ export async function readDocument(file, { base, signal } = {}) {
   if (!r) throw errorOf('unsupported-format', 'not a document this browser can read');
   const text = r.text.replace(/\u0000/g, '').trim();
   const truncated = text.length > DOC_BUDGET;
-  return { kind: 'doc', name: file.name, mime: file.type || '', text, pages: r.pages, chars: text.length, truncated, excerpt: truncated ? text.slice(0, DOC_BUDGET) : text };
+  return { kind: 'doc', name: file.name, mime: file.type || '', text, pages: r.pages, chars: text.length, truncated, excerpt: truncated ? text.slice(0, DOC_BUDGET) : text,
+    ...(r.scanned?.length ? { scanned: r.scanned } : {}) };
 }
 
 /** The block the model reads with the message for a document. */
@@ -194,8 +255,8 @@ export async function attachFile(file, { base, chat = null, signal } = {}) {
   }
   const d = await readDocument(file, { base, signal });
   const rec = await putMedia({ kind: 'doc', mime: d.mime, blob: file, name: d.name, chat, source: 'attached', text: d.text,
-    meta: { pages: d.pages, chars: d.chars, truncated: d.truncated } });
-  return { ...rec, excerpt: d.excerpt, pages: d.pages, chars: d.chars, truncated: d.truncated };
+    meta: { pages: d.pages, chars: d.chars, truncated: d.truncated, ...(d.scanned ? { scanned: d.scanned } : {}) } });
+  return { ...rec, excerpt: d.excerpt, pages: d.pages, chars: d.chars, truncated: d.truncated, ...(d.scanned ? { scanned: d.scanned } : {}) };
 }
 
 // ---------- Voice notes ----------

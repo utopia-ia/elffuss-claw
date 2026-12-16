@@ -20,6 +20,7 @@
 //     la descarga del lector se pregunta una vez; el modelo lee el texto de una carta entero, entre su cabecera y su
 //     final, y con «léela» se le dice que lo escriba tal cual.
 import http from 'node:http';
+import { deflateSync } from 'node:zlib';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, normalize, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,6 +64,30 @@ function pdf(text) {
   out += `trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${at}\n%%EOF\n`;
   return Buffer.from(out, 'latin1');
 }
+// Una página escaneada: un PDF cuya única página es una imagen (una barra gris sobre blanco), sin texto propio.
+function scannedPdf() {
+  const W = 60, H = 20, px = Buffer.alloc(W * H * 3, 255);
+  for (let y = 6; y < 14; y++) for (let x = 5; x < 55; x++) px.fill(60, (y * W + x) * 3, (y * W + x) * 3 + 3);
+  const img = deflateSync(px);
+  const parts = [], xref = [];
+  let len = 0;
+  const put = (b) => { const buf = Buffer.isBuffer(b) ? b : Buffer.from(b, 'latin1'); parts.push(buf); len += buf.length; };
+  put('%PDF-1.4\n');
+  const content = 'q 380 0 0 127 10 10 cm /Im1 Do Q';
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 150]/Contents 4 0 R/Resources<</XObject<</Im1 5 0 R>>>>>>',
+    `<</Length ${content.length}>>\nstream\n${content}\nendstream`, null];
+  objs.forEach((o, i) => {
+    xref.push(len);
+    if (o) { put(`${i + 1} 0 obj\n${o}\nendobj\n`); return; }
+    put(`${i + 1} 0 obj\n<</Type/XObject/Subtype/Image/Width ${W}/Height ${H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length ${img.length}>>\nstream\n`);
+    put(img); put('\nendstream\nendobj\n');
+  });
+  const at = len;
+  put(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + xref.map((x) => String(x).padStart(10, '0') + ' 00000 n \n').join(''));
+  put(`trailer\n<</Size ${objs.length + 1}/Root 1 0 R>>\nstartxref\n${at}\n%%EOF\n`);
+  return Buffer.concat(parts);
+}
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64');
 
 // El modelo de guion: decide por el último mensaje del usuario (sin los adjuntos de delante).
@@ -81,7 +106,9 @@ const scripted = () => {
       // Sin lo que va delante: documentos, la línea de cada adjunto (con su nota) y el texto leído de una foto, entre
       // «[img-…] Texto leído…:» y «[fin del texto de img-…]».
       const u = last.content.replace(/^\[(?:document|documento) [\s\S]*?\[(?:end of document|fin del documento)\]\s*/g, '')
-        .replace(/^(?:\[(?:attached|adjunto|nota de voz|voice note)[^\]]*\](?:\s*\((?:sin mirar todavía|not looked at yet|para saber qué muestra|to know what it shows)[^)]*\))?\s*|\[(img-[a-z0-9]{4})\] (?:Texto leído|Text read)[^\n]*\n[\s\S]*?\n\[(?:fin del texto de|end of the text of) \1\]\s*)+/, '');
+        .replace(/^(?:\[(?:attached|adjunto|nota de voz|voice note)[^\]]*\](?:\s*\((?:sin mirar todavía|not looked at yet|para saber qué muestra|to know what it shows)[^)]*\))?\s*|\[(img-[a-z0-9]{4})\] (?:Texto leído|Text read)[^\n]*\n[\s\S]*?\n\[(?:fin del texto de|end of the text of) \1\]\s*)+/, '')
+        // …y la indicación de escribir entero lo adjuntado, si la hay (media-ui.js READ_HINT).
+        .replace(/^(?:El usuario pide el texto de lo que ha adjuntado|The user asks for the text of what was attached):[^\n]*\s*/, '');
       if (/^\[img\]/.test(u)) return call('image.generate', { prompt: 'a red fox in the snow', aspect: '16:9' });
       if (/^\[speak\]/.test(u)) return call('audio.speak', { text: u.replace(/^\[speak\]\s*/, '') });
       if (/^\[gen\]/.test(u)) return call('video.generate', { prompt: u.replace(/^\[gen\]\s*/, ''), seconds: 2 });
@@ -215,6 +242,17 @@ try {
   ok('un PDF se lee aquí', await until(() => p.locator('.att-chip .att-chip-state').innerText().then((s) => /^doc-/.test(s)), { tries: 150 }));
   await decir('[doc] resume');
   ok('el texto de un .pdf llega al modelo', /DOC: Factura numero 42/.test(await p.locator('#log .msg.assistant').last().innerText()));
+  // Un PDF escaneado (su página es solo una imagen): la página se dibuja y se lee como una imagen antes de contestar.
+  await p.evaluate(() => { window.__mediaStub = { ocr: { width: 3000, height: 1125, lines: [
+    { text: 'ACTA DE LA REUNION', box: { xmin: 80, ymin: 80, xmax: 1200, ymax: 180 } }, { text: 'Se aprueba el presupuesto', box: { xmin: 80, ymin: 260, xmax: 1500, ymax: 350 } }] } }; });
+  const ocrAntesActa = (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'ocr').length;
+  await p.setInputFiles('#att-doc', [{ name: 'acta.pdf', mimeType: 'application/pdf', buffer: scannedPdf() }]);
+  ok('un PDF escaneado espera como ficha', await until(() => p.locator('.att-chip .att-chip-state').innerText().then((s) => /^doc-/.test(s)), { tries: 150 }));
+  await decir('[doc] léelo');
+  ok('su página se lee como una imagen y su texto llega al modelo', /DOC: ACTA DE LA REUNION Se aprueba el presupuesto/.test(await p.locator('#log .msg.assistant').last().innerText()));
+  ok('…leída una vez, de la página dibujada (píxeles, no el fichero)', (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'ocr').length === ocrAntesActa + 1 && !((await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'ocr').pop()?.input?.type));
+  await p.evaluate(() => { window.__mediaStub = {}; });
+  const ocrAntesFoto = (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'ocr').length;
   await p.setInputFiles('#att-media', [{ name: 'foto.png', mimeType: 'image/png', buffer: PNG }]);
   await until(() => p.locator('.att-chip .att-chip-state').innerText().then((s) => /^img-/.test(s)));
   const foto = await p.locator('.att-chip .att-chip-state').innerText();
@@ -222,7 +260,7 @@ try {
   const ult = (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'image-to-video').pop();
   const hist = await p.evaluate(() => window.elffuss.agent.history.map((m) => m.content).join('\n'));
   ok('video.animate usa la foto adjunta por su id', ult?.input?.size === PNG.length && hist.includes(`"image":"${foto}"`), foto);
-  ok('el texto de la foto se lee antes de que conteste el modelo', (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'ocr').length === 1
+  ok('el texto de la foto se lee antes de que conteste el modelo', (await mediaLog()).filter((x) => x.ev === 'run' && x.task === 'ocr').length === ocrAntesFoto + 1
     && hist.includes(`[${foto}] Texto leído en la imagen, a resolución completa y en orden de lectura:\nBOSQUE NEVADO\n[fin del texto de ${foto}]`), hist.slice(-400));
   ok('…y como no es una página de texto, se dice cómo saber qué muestra', hist.includes(`(para saber qué muestra, image.describe con image "${foto}")`), hist.slice(-400));
 
@@ -239,7 +277,7 @@ try {
   ok('el lector ya está: no se vuelve a preguntar', dialogos === dCarta, `${dCarta} → ${dialogos}`);
   ok('el modelo lee el texto de la carta entero, entre su cabecera y su final', hc.includes(`[${carta}] Texto leído en la imagen, a resolución completa y en orden de lectura:\n${CARTA.join('\n')}\n[fin del texto de ${carta}]`), hc.slice(-500));
   ok('…sin «sin mirar todavía» ni la nota de describir (es una página de texto)', !hc.includes(`sin mirar todavía: para leer lo que pone, image.markdown; para saber qué muestra, image.describe; con image "${carta}"`) && !hc.includes(`image.describe con image "${carta}"`), hc.slice(-500));
-  ok('…y se le dice que lo escriba entero, tal cual', hc.includes('El usuario pide el texto de la imagen: escríbelo entero'), hc.slice(-300));
+  ok('…y se le dice que lo escriba entero, tal cual', hc.includes('El usuario pide el texto de lo que ha adjuntado: escríbelo entero'), hc.slice(-300));
   ok('la respuesta sale del texto leído', /TEXTO: Queridos Reyes Magos:/.test(await p.locator('#log .msg.assistant').last().innerText()));
   await p.evaluate(() => { window.__mediaStub = {}; });
 

@@ -36,6 +36,8 @@ const media = createMediaTools({
 export const transcribe = (samples, opts) => media.transcribe(samples, opts);
 /** El texto de una imagen de esta app, leído a resolución completa (media-tools.js read()): { markdown, lines, … }. */
 export const readText = (id, opts = {}) => media.read(id, { chat: CHAT, lang: hooks.lang(), ...opts });
+/** Las páginas escaneadas de un PDF de esta app, leídas como imágenes (media-tools.js readScans()). */
+export const readScans = (id, opts = {}) => media.readScans(id, { lang: hooks.lang(), ...opts });
 
 // El catálogo de Claw en su forma (TOOLS: desc + params), sacado de las mismas líneas que lee el chat.
 export function mediaToolEntries(lang = 'es') {
