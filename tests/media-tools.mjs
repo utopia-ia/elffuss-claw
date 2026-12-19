@@ -26,6 +26,7 @@ import { join, extname, normalize, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { PHONE_SETTLE_MS } = await import('../web/js/tools/media-tools.js');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(HERE, '..', 'web');
 const STUB = join(HERE, 'fixtures', 'stub-media-sdk.js'), STUB_ASR = join(HERE, 'fixtures', 'stub-asr.js');
@@ -95,7 +96,7 @@ const scripted = () => {
   const calls = (window.__llm = []), events = (window.__llmEvents = []);
   const call = (tool, args) => '```tool\n' + JSON.stringify({ tool, args }) + '\n```';
   window.__scripted = {
-    label: 'guion', load: async () => { events.push('load'); }, unload: async () => { events.push('unload'); },
+    label: 'guion', load: async () => { events.push('load'); (window.__llmLoadAt = window.__llmLoadAt || []).push(performance.now()); }, unload: async () => { events.push('unload'); },
     chat: async (history, system) => {
       calls.push(history.map((m) => ({ role: m.role, content: m.content })));
       (window.__sys = window.__sys || []).push(system);
@@ -282,6 +283,24 @@ try {
   ok('…cada línea en su propia línea, sin juntarlas en frases', hc.includes('cada línea en su propia línea, sin juntar líneas en frases'));
   ok('la respuesta sale del texto leído', /TEXTO: Queridos Reyes Magos:/.test(await p.locator('#log .msg.assistant').last().innerText()));
   await p.evaluate(() => { window.__mediaStub = {}; });
+
+  // 7c. En un móvil (puntero grueso), el cerebro vuelve solo cuando el Worker del lector ha devuelto su memoria
+  // (19-dic-2026, en un móvil: cargarlo en el acto tras el lector cerraba la pestaña, tres de tres; unos segundos
+  // después cargaba y contestaba).
+  await p.evaluate((lines) => {
+    const mm = window.matchMedia.bind(window);
+    window.__mmOrig = mm;
+    window.matchMedia = (q) => (/coarse/.test(q) ? { matches: true, media: q, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : mm(q));
+    window.__mediaStub = { ocr: { width: 377, height: 2700, lines: lines.map((text, i) => ({ text, box: { xmin: 30, ymin: 14 + i * 48, xmax: 300, ymax: 40 + i * 48 } })) } };
+  }, CARTA);
+  await p.setInputFiles('#att-media', [{ name: 'carta-movil.png', mimeType: 'image/png', buffer: PNG }]);
+  await until(() => p.locator('.att-chip .att-chip-state').innerText().then((s) => /^img-/.test(s)));
+  await decir('[leer] léela');
+  const ido = (await mediaLog()).filter((x) => x.ev === 'dispose' && x.task === 'ocr').pop()?.at;
+  const cargas = await p.evaluate(() => window.__llmLoadAt || []);
+  const vuelve = cargas.find((t) => t > ido);
+  ok('en un móvil el cerebro vuelve solo cuando el lector ha devuelto su memoria', ido > 0 && vuelve - ido >= PHONE_SETTLE_MS - 50, JSON.stringify({ ido, cargas, espera: PHONE_SETTLE_MS }));
+  await p.evaluate(() => { window.matchMedia = window.__mmOrig; window.__mediaStub = {}; });
 
   // 8. Nota de voz.
   ok('hay micrófono en la caja', await p.locator('#mic-btn').isVisible());

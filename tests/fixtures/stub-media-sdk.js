@@ -70,7 +70,7 @@ class StubTask {
     return { blob: new Blob([new Uint8Array([26, 69, 223, 163, 1, 0, 0, 0])], { type: 'video/webm' }), mime: 'video/webm', width: 64, height: 36, seconds: 2, fps: 30, model: 'stub', device: 'webgpu' };
   }
   run(input, args) { return this._run(input, args); }
-  async dispose() { if (!this.disposed) { this.disposed = true; log.push({ ev: 'dispose', task: this.task }); } }
+  async dispose() { if (!this.disposed) { this.disposed = true; log.push({ ev: 'dispose', task: this.task, at: performance.now() }); } }
 }
 
 // text-to-image
