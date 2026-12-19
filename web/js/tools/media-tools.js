@@ -427,6 +427,15 @@ export function textCoverage(out) {
  */
 export const isTextPage = (read) => !!read && ((read.lines >= 8 && read.coverage >= 0.06) || read.coverage >= 0.2);
 
+/**
+ * How the text reader runs on a phone or tablet (a coarse pointer), measured on a phone on 19-dic-2026: on WebGPU a
+ * long screenshot (180 wide lines) took the tab over its memory limit and the browser closed it, while on WebAssembly
+ * the same page, the child's letter and a 4000 × 3000 photo all read, one after the other in the same tab. The
+ * detector's input is also kept within a budget there (the SDK's maxDetPixels), as measured.
+ */
+export const PHONE_OCR = Object.freeze({ device: 'wasm', maxDetPixels: 2.4e6 });
+const onPhone = () => !!globalThis.matchMedia?.('(pointer: coarse)').matches;
+
 /** Fewest lines of text for the Markdown to be kept as a document of the chat too (Mis documentos). */
 export const DOC_MIN_LINES = 3;
 
@@ -690,7 +699,8 @@ export function createMediaTools(hooks) {
       let mod, e;
       try { mod = await module('ocr'); e = await env(); } catch (err) { console.warn('[media] ocr did not load', err); }
       if (!mod || !e) return { error: w.reasons['sdk-unavailable'], reason: 'sdk-unavailable' };
-      const est = await mod.Ocr.estimate({ store: e.store }).catch(() => ({ fits: false, reason: 'device-unsupported' }));
+      const phone = onPhone();
+      const est = await mod.Ocr.estimate({ store: e.store }, phone ? PHONE_OCR.device : 'auto').catch(() => ({ fits: false, reason: 'device-unsupported' }));
       if (!est.fits) return { error: w.reasons[est.reason] || est.reason || w.reasons['device-unsupported'], reason: est.reason || 'device-unsupported' };
       const toGet = est.missingBytes == null ? est.downloadBytes : est.missingBytes;
       if (toGet > 0) {
@@ -698,12 +708,12 @@ export function createMediaTools(hooks) {
         if (signal?.aborted) throw stop();
         if (!ok) return { error: '', reason: 'denied', bytes: toGet };
       }
-      if (globalThis.matchMedia?.('(pointer: coarse)').matches) { onProgress({ text: w.stage.unload, pct: null }); await hooks.unloadLlm(); unloaded = true; }
-      task = new mod.Ocr({ store: e.store, runtime: e.runtime, onProgress: (p) => {
+      if (phone) { onProgress({ text: w.stage.unload, pct: null }); await hooks.unloadLlm(); unloaded = true; }
+      task = new mod.Ocr({ store: e.store, runtime: e.runtime, ...(phone ? { device: PHONE_OCR.device } : {}), onProgress: (p) => {
         try { onProgress(p?.status === 'running' ? { text: w.stage.reading, pct: null } : progressWords(p, lang)); } catch { /* painting */ }
       } });
       let out;
-      try { out = await task.run(rec.blob, { signal }); } catch (err) {
+      try { out = await task.run(rec.blob, { signal, ...(phone ? { maxDetPixels: PHONE_OCR.maxDetPixels } : {}) }); } catch (err) {
         if (signal?.aborted || err?.code === 'aborted' || err?.name === 'AbortError') throw stop();
         return { error: err?.message || String(err), reason: 'failed' };
       }
@@ -753,7 +763,8 @@ export function createMediaTools(hooks) {
       let mod, e;
       try { mod = await module('ocr'); e = await env(); } catch (err) { console.warn('[media] ocr did not load', err); }
       if (!mod || !e) return { error: w.reasons['sdk-unavailable'], reason: 'sdk-unavailable' };
-      const est = await mod.Ocr.estimate({ store: e.store }).catch(() => ({ fits: false, reason: 'device-unsupported' }));
+      const phone = onPhone();
+      const est = await mod.Ocr.estimate({ store: e.store }, phone ? PHONE_OCR.device : 'auto').catch(() => ({ fits: false, reason: 'device-unsupported' }));
       if (!est.fits) return { error: w.reasons[est.reason] || est.reason || w.reasons['device-unsupported'], reason: est.reason || 'device-unsupported' };
       const toGet = est.missingBytes == null ? est.downloadBytes : est.missingBytes;
       if (toGet > 0) {
@@ -761,15 +772,15 @@ export function createMediaTools(hooks) {
         if (signal?.aborted) throw stop();
         if (!ok) return { error: '', reason: 'denied', bytes: toGet };
       }
-      if (globalThis.matchMedia?.('(pointer: coarse)').matches) { onProgress({ text: w.stage.unload, pct: null }); await hooks.unloadLlm(); unloaded = true; }
-      task = new mod.Ocr({ store: e.store, runtime: e.runtime });
+      if (phone) { onProgress({ text: w.stage.unload, pct: null }); await hooks.unloadLlm(); unloaded = true; }
+      task = new mod.Ocr({ store: e.store, runtime: e.runtime, ...(phone ? { device: PHONE_OCR.device } : {}) });
       const read = [];
       let low = false;
       for (const [i, n] of pages.entries()) {
         if (signal?.aborted) throw stop();
         onProgress({ text: w.stage.page(i + 1, pages.length), pct: Math.round((i / pages.length) * 100) });
         let out;
-        try { out = await task.run(await render(rec.blob, n), { signal }); } catch (err) {
+        try { out = await task.run(await render(rec.blob, n), { signal, ...(phone ? { maxDetPixels: PHONE_OCR.maxDetPixels } : {}) }); } catch (err) {
           if (signal?.aborted || err?.code === 'aborted' || err?.name === 'AbortError') throw stop();
           return { error: err?.message || String(err), reason: 'failed' };
         }

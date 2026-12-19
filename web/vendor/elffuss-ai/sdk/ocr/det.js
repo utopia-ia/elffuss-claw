@@ -14,10 +14,11 @@
  * Size of the detector input for an image.
  * @param {number} width
  * @param {number} height
- * @param {{ limitSideLen: number, maxSideLimit: number, multiple: number }} cfg
+ * @param {{ limitSideLen: number, maxSideLimit: number, multiple: number, maxPixels?: number }} cfg `maxPixels`: at most
+ *   this many pixels of input (0: no budget)
  * @returns {{ width: number, height: number }}
  */
-export function detInputSize(width, height, { limitSideLen, maxSideLimit, multiple }) {
+export function detInputSize(width, height, { limitSideLen, maxSideLimit, multiple, maxPixels = 0 }) {
   let ratio = Math.min(width, height) < limitSideLen ? limitSideLen / Math.min(width, height) : 1;
   let w = Math.trunc(width * ratio), h = Math.trunc(height * ratio);
   if (Math.max(w, h) > maxSideLimit) {
@@ -25,8 +26,18 @@ export function detInputSize(width, height, { limitSideLen, maxSideLimit, multip
     w = Math.trunc(w * ratio);
     h = Math.trunc(h * ratio);
   }
+  // A budget of pixels (a phone's tab has little memory, and the detector's own memory grows with its input): the input is
+  // brought down to it, both sides alike.
+  if (maxPixels > 0 && w * h > maxPixels) {
+    const r = Math.sqrt(maxPixels / (w * h));
+    w = Math.trunc(w * r);
+    h = Math.trunc(h * r);
+  }
   const round = v => Math.max(Math.round(v / multiple) * multiple, multiple);
-  return { width: round(w), height: round(h) };
+  let W = round(w), H = round(h);
+  // Rounding up to a multiple can step over the budget: the longer side comes down one multiple at a time.
+  while (maxPixels > 0 && W * H > maxPixels && Math.max(W, H) > multiple) { if (W >= H) W -= multiple; else H -= multiple; }
+  return { width: W, height: H };
 }
 
 /**

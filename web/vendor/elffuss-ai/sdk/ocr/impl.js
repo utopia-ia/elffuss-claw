@@ -13,6 +13,8 @@ import { createSession, releaseSession } from '../core/ort-env.js';
 import { parseDetConfig, parseRecConfig } from './config.js';
 import { parseCharacterDict, ctcVocabulary, checkClasses } from './dict.js';
 import { ocrPage, ocrTiles } from './pipeline.js';
+import { detInputSize } from './det.js';
+import { TILE_SIDE } from './tiles.js';
 import { pageMarkdown } from './markdown.js';
 
 export const task = 'ocr';
@@ -37,22 +39,51 @@ export const LOW_CONFIDENCE = 0.8;
 export const MAX_TILED_SIDE = 20000;
 export const MAX_TILED_PIXELS = 24e6;
 
+/** The detector's resize rule (config.js parseDetConfig), for planning before the model's settings are read. */
+const DET_SIZES = Object.freeze({ limitSideLen: 736, maxSideLimit: 4000, multiple: 32 });
+/** A page at least this many times longer than wide is cut into tiles when its detector input is over budget. */
+export const LONG_PAGE = 2;
+
 /**
- * How to read an input of `width` × `height`: the long side to decode it at and whether in tiles. A caller's
- * `maxSide`, or `tiles: false`, reads it in one piece as before; so does a page whose short side is over MAX_SIDE
- * (the detector would shrink each tile anyway).
+ * The longest tile (along the long side, from TILE_SIDE down in steps of 64) whose detector input fits `maxDetPixels`
+ * for a page `short` pixels across.
+ */
+export function tileLength(short, maxDetPixels, det = DET_SIZES) {
+  let len = TILE_SIDE;
+  while (len > 768) {
+    const s = detInputSize(short, len, det);
+    if (!(maxDetPixels > 0) || s.width * s.height <= maxDetPixels) break;
+    len -= 64;
+  }
+  return len;
+}
+
+/**
+ * How to read an input of `width` × `height`: the long side to decode it at, whether in tiles, and how long a tile.
+ * A caller's `maxSide`, or `tiles: false`, reads it in one piece as before; so does a page whose short side is over
+ * MAX_SIDE, and any page that is not long (at least LONG_PAGE times longer than wide): a photo is read in one piece.
+ * With `maxDetPixels` (a budget for the detector's input, which is what fills a phone's memory), a long page over
+ * budget is cut into shorter tiles; any other page over budget is read in one piece with a smaller detector input
+ * (its lines are still cut from the picture at full size).
  * @param {number} width
  * @param {number} height
- * @param {{ maxSide?: number, tiles?: boolean }} [opts]
- * @returns {{ maxSide: number, tiled: boolean }}
+ * @param {{ maxSide?: number, tiles?: boolean, maxDetPixels?: number }} [opts]
+ * @returns {{ maxSide: number, tiled: boolean, tile?: number }}
  */
 export function readingPlan(width, height, opts = {}) {
   if (opts.maxSide) return { maxSide: Math.min(MAX_SIDE, Math.max(32, Math.round(opts.maxSide))), tiled: false };
   const long = Math.max(width, height), short = Math.min(width, height);
-  if (opts.tiles === false || !(long > MAX_SIDE) || short > MAX_SIDE) return { maxSide: MAX_SIDE, tiled: false };
+  const budget = opts.maxDetPixels > 0 ? opts.maxDetPixels : 0;
+  const one = { maxSide: MAX_SIDE, tiled: false };
+  // Only a long page is cut (a screenshot, a scroll of a letter): a photo or a page of ordinary shape is read in one
+  // piece, shrunk to MAX_SIDE as before, its detector input within the budget.
+  if (opts.tiles === false || short > MAX_SIDE || !(short > 0) || long < LONG_PAGE * short) return one;
+  const det = height >= width ? detInputSize(width, Math.min(height, MAX_SIDE), DET_SIZES) : detInputSize(Math.min(width, MAX_SIDE), height, DET_SIZES);
+  if (long <= MAX_SIDE && !(budget && det.width * det.height > budget)) return one;
   const k = Math.min(1, MAX_TILED_SIDE / long, Math.sqrt(MAX_TILED_PIXELS / (long * short)));
   const side = Math.floor(long * k);
-  return side > MAX_SIDE ? { maxSide: side, tiled: true } : { maxSide: MAX_SIDE, tiled: false };
+  const tile = budget ? tileLength(Math.round(short * k), budget) : TILE_SIDE;
+  return side > tile ? { maxSide: side, tiled: true, ...(budget ? { tile } : {}) } : one;
 }
 
 /** The size of an input before decoding it, when it can be known (a file's header, a bitmap, pixels). */
@@ -89,7 +120,7 @@ export async function load(ctx) {
 /**
  * @param {{ ort: any, det: any, rec: any, cfg: object, vocab: string[] }} state
  * @param {Blob|ImageBitmap|ImageData} input
- * @param {{ maxSide?: number, minScore?: number, orient?: boolean, tiles?: boolean, test?: { failRun?: boolean } | null }} opts
+ * @param {{ maxSide?: number, minScore?: number, orient?: boolean, tiles?: boolean, maxDetPixels?: number, test?: { failRun?: boolean } | null }} opts
  * @param {import('../core/task-runtime.js').TaskContext} ctx
  */
 export async function run(state, input, opts = {}, ctx) {
@@ -104,8 +135,10 @@ export async function run(state, input, opts = {}, ctx) {
   const img = await decodeImage(input, { maxSide: plan.maxSide, maxPixels: MAX_PIXELS });
   ctx.report('running');
   const scale = img.scaled ? img.sourceWidth / img.width : 1;
-  const models = { det: state.det, rec: state.rec, Tensor: state.ort.Tensor, cfg: state.cfg, vocab: state.vocab };
-  const page = plan.tiled ? await ocrTiles(models, img, { minScore, scale }) : await ocrPage(models, img, { minScore, scale, orient: opts.orient !== false });
+  const budget = opts.maxDetPixels > 0 ? Math.max(32 * 32 * 64, Math.round(opts.maxDetPixels)) : 0;
+  const cfg = budget ? { ...state.cfg, det: { ...state.cfg.det, maxPixels: budget } } : state.cfg;
+  const models = { det: state.det, rec: state.rec, Tensor: state.ort.Tensor, cfg, vocab: state.vocab };
+  const page = plan.tiled ? await ocrTiles(models, img, { minScore, scale, ...(plan.tile ? { tile: plan.tile } : {}) }) : await ocrPage(models, img, { minScore, scale, orient: opts.orient !== false });
   ctx.report('done');
   return {
     value: {

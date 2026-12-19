@@ -29,7 +29,7 @@
     },
     "ocr": {
       "dir": "sdk/ocr",
-      "commit": "83f326a218ae81392199ee25a3cdd5f178a84622"
+      "commit": "9772d37953a2d89925a9b2f5ec60039f78832f1e"
     }
   },
   "registry": [
@@ -38,7 +38,7 @@
       "path": "registry/tasks.json"
     },
     {
-      "commit": "83f326a218ae81392199ee25a3cdd5f178a84622",
+      "commit": "9772d37953a2d89925a9b2f5ec60039f78832f1e",
       "path": "registry/tasks.json"
     }
   ],
@@ -1088,7 +1088,7 @@
     },
     {
       "path": "sdk/ocr/det.js",
-      "sha256": "4daf4d741b58b97919bf49ad5fb46083f8636040851e7f8ed0827977a240c249"
+      "sha256": "3dc379b77be87db7c7627da4e1fa8dd60ea5ff7c8a7c405a52d9f8796918ce14"
     },
     {
       "path": "sdk/ocr/dict.js",
@@ -1096,7 +1096,7 @@
     },
     {
       "path": "sdk/ocr/impl.js",
-      "sha256": "6f2f5da75556e42a731fd7372014393702b4b002fa140539fb1dff1370458bb9"
+      "sha256": "0563a7935f227feaa4dbf08181215515eb4b1ca7a7783432878d551a07d950f6"
     },
     {
       "path": "sdk/ocr/index.js",

@@ -43,7 +43,7 @@ function wav(seconds = 1, rate = 8000) {
 class StubTask {
   constructor(task, options = {}) {
     this.task = task; this.options = options; this.disposed = false;
-    log.push({ ev: 'construct', task, hasStore: !!options.store, runtime: options.runtime?.variant || null });
+    log.push({ ev: 'construct', task, hasStore: !!options.store, runtime: options.runtime?.variant || null, device: options.device || null });
   }
   async _run(input, args = {}) {
     const { signal, ...rest } = args;
