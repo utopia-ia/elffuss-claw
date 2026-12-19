@@ -179,8 +179,8 @@ export function attachmentContext(recs) {
 // palabras que el chat de elffuss.com, tools.js READ): con «leela», el modelo resumía la carta de un niño en tablas
 // (6-dic-2026).
 const READ_HINT = {
-  es: 'El usuario pide el texto de lo que ha adjuntado: escríbelo entero, tal como se ha leído, línea a línea y en su orden. No lo resumas ni lo reorganices, y no añadas nada; como mucho, una frase antes.',
-  en: 'The user asks for the text of what was attached: write it out whole, as it was read, line by line and in its order. Do not summarise or rearrange it, and add nothing; one sentence before it at most.',
+  es: 'El usuario pide el texto de lo que ha adjuntado: escríbelo entero, tal como se ha leído, línea a línea y en su orden: cada línea en su propia línea, sin juntar líneas en frases. No lo resumas ni lo reorganices, y no añadas nada; como mucho, una frase antes.',
+  en: 'The user asks for the text of what was attached: write it out whole, as it was read, line by line and in its order: each line on a line of its own, without joining lines into sentences. Do not summarise or rearrange it, and add nothing; one sentence before it at most.',
 };
 const hasReadText = (s) => /^\[(?:img-[a-z2-9]{4}\] (?:Texto leído|Text read)|(?:documento|document) doc-[a-z2-9]{4} )/m.test(String(s || ''));
 

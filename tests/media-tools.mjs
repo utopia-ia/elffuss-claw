@@ -278,6 +278,8 @@ try {
   ok('el modelo lee el texto de la carta entero, entre su cabecera y su final', hc.includes(`[${carta}] Texto leído en la imagen, a resolución completa y en orden de lectura:\n${CARTA.join('\n')}\n[fin del texto de ${carta}]`), hc.slice(-500));
   ok('…sin «sin mirar todavía» ni la nota de describir (es una página de texto)', !hc.includes(`sin mirar todavía: para leer lo que pone, image.markdown; para saber qué muestra, image.describe; con image "${carta}"`) && !hc.includes(`image.describe con image "${carta}"`), hc.slice(-500));
   ok('…y se le dice que lo escriba entero, tal cual', hc.includes('El usuario pide el texto de lo que ha adjuntado: escríbelo entero'), hc.slice(-300));
+  // Con el motor 627b4b6 el modelo real juntaba en frases las líneas de una carta escaneada (19-dic-2026).
+  ok('…cada línea en su propia línea, sin juntarlas en frases', hc.includes('cada línea en su propia línea, sin juntar líneas en frases'));
   ok('la respuesta sale del texto leído', /TEXTO: Queridos Reyes Magos:/.test(await p.locator('#log .msg.assistant').last().innerText()));
   await p.evaluate(() => { window.__mediaStub = {}; });
 
